@@ -34,7 +34,7 @@ Feature requests are welcome! Please open an issue with:
 
 ### Prerequisites
 
-- Rust 1.82 or newer
+- Rust 1.85 or newer
 - Git
 - For Windows installer: Inno Setup 6
 

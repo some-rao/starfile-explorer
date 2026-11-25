@@ -28,13 +28,19 @@ cargo fmt --all
 cargo clippy --all-targets
 ```
 
-- Toolchain floor: **Rust 1.82** (`Cargo.toml` `rust-version`); verified working on 1.98.1.
+- Toolchain floor: **Rust 1.85** (`Cargo.toml` `rust-version`, required by edition 2024); verified working on 1.98.1.
 - The `Makefile` is bash/awk-only (run/make targets, cross-compile via `cargo-zigbuild` + Zig). It does
   **not** work in PowerShell; use cargo directly on Windows.
 - `cargo build --features screenshot` produces a self-screenshot build used to regenerate `docs/*.png`
   (env vars in `src/screenshot.rs:1-8`).
 - Release builds set `windows_subsystem = "windows"` (`src/main.rs:1`), so `eprintln!` diagnostics vanish;
   run a debug build when diagnosing.
+- **WSL / no GPU:** Mesa may print `libEGL warning: failed to get driver name for fd -1`,
+  `MESA-LOADER: failed to retrieve device information`, `ZINK: failed to choose pdev` and
+  `egl: failed to create dri2 screen` while eframe creates the GL context. These are environment
+  warnings (no DRM render node), not app errors; Mesa falls back to `llvmpipe`. Silence them by
+  launching with `LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe cargo run`, or enable GPU
+  passthrough for WSLg. Do not set those variables unconditionally in application code.
 
 ---
 
@@ -143,6 +149,20 @@ cargo clippy --all-targets
 cargo test
 cargo run              # exercise the affected view/flow by hand
 ```
+
+### Working log (required)
+
+After **every** task, before reporting completion:
+
+1. Record the reasoning and trade-offs in [`decision.md`](decision.md) — newest
+   entry first. Include the context, alternatives considered, what was chosen,
+   consequences and how to verify or roll back.
+2. Update [`progress.md`](progress.md) — mark finished items, append the exact
+   verification commands and their result, and move anything unfinished to
+   "Next".
+3. Update the docs that describe the touched behaviour (usually
+   `docs/dev/architecture.md` and `docs/dev/low-level-design.md`). Stale docs
+   are treated as part of the unfinished task.
 
 A PR should stay to one change (upstream `CONTRIBUTING.md`), and behaviour that differs from Explorer is
 usually a bug.

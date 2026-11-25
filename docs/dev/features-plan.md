@@ -257,6 +257,12 @@ without restarting the search).
 
 ## Phase 4 — Git pill + Git column
 
+> **Superseded (2026-11-25):** the Git column and its toggle were removed. Status
+> is now shown as a rounded letter badge next to each name (`M` amber, `?` green,
+> `!` dimmed), with folder badges aggregated from descendants. The legacy
+> `Config.git_column` field is kept only for config-file compatibility. See
+> `decision.md` for the rationale.
+
 ### What the user gets
 A pill in the status bar next to the path: ` main ● 2↑1↓` for the repo containing
 the current folder (click = copy branch, right-click = open terminal / git status).

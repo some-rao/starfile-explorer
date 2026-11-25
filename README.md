@@ -67,7 +67,7 @@ StarFile Explorer aims for the same overall workflow, but platform integration d
 
 ## Building from source
 
-Requires Rust 1.82+:
+Requires Rust 1.85+:
 
 ```bash
 cargo build --release

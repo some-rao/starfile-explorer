@@ -40,16 +40,15 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreatePopupMenu, DestroyMenu, GetAncestor, GetCursorPos, GetMenuItemCount,
-    GetMenuItemInfoW, GetMenuStringW, GetWindowRect, IsZoomed, PostMessageW, SendMessageW,
-    SetForegroundWindow, SetWindowsHookExW, TrackPopupMenuEx, UnhookWindowsHookEx, WindowFromPoint,
+    GetMenuItemInfoW, GetMenuStringW, GetWindowRect, IsZoomed, PostMessageW, SetForegroundWindow,
+    SetWindowsHookExW, ShowWindow, TrackPopupMenuEx, UnhookWindowsHookEx, WindowFromPoint,
     CBT_CREATEWNDW, GA_ROOT, HCBT_CREATEWND, HHOOK, HMENU, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
     HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MENUITEMINFOW, MENU_ITEM_MASK,
     MFS_CHECKED, MFS_DISABLED, MFT_SEPARATOR, MF_BYCOMMAND, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID,
-    MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MINMAXINFO, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
+    MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MINMAXINFO, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
     SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WH_CBT, WM_CREATE, WM_DRAWITEM,
     WM_GETMINMAXINFO, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_MENUSELECT, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NULL, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SYSCOMMAND, WM_THEMECHANGED,
-    WS_CHILD,
+    WM_NCHITTEST, WM_NULL, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_THEMECHANGED, WS_CHILD,
 };
 
 pub use crate::images::{ImageCache, Img};
@@ -81,53 +80,57 @@ pub fn shell_image(path: &Path, size: i32, icon_only: bool) -> Option<egui::Colo
 }
 
 unsafe fn hbitmap_to_image(hbm: HBITMAP) -> Option<egui::ColorImage> {
-    let (buf, w, h) = hbitmap_bgra(hbm)?;
-    Some(bgra_to_image(buf, w, h))
+    unsafe {
+        let (buf, w, h) = hbitmap_bgra(hbm)?;
+        Some(bgra_to_image(buf, w, h))
+    }
 }
 
 /// HBITMAP'in ham 32 bit BGRA pikselleri (yukarıdan aşağı)
 unsafe fn hbitmap_bgra(hbm: HBITMAP) -> Option<(Vec<u8>, usize, usize)> {
-    let mut bm = BITMAP::default();
-    if GetObjectW(
-        hbm,
-        std::mem::size_of::<BITMAP>() as i32,
-        Some(&mut bm as *mut _ as *mut c_void),
-    ) == 0
-    {
-        return None;
-    }
-    let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
-    if w <= 0 || h <= 0 {
-        return None;
-    }
-    let mut bi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h, // yukarıdan aşağı
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
+    unsafe {
+        let mut bm = BITMAP::default();
+        if GetObjectW(
+            hbm,
+            std::mem::size_of::<BITMAP>() as i32,
+            Some(&mut bm as *mut _ as *mut c_void),
+        ) == 0
+        {
+            return None;
+        }
+        let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h, // yukarıdan aşağı
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
             ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut buf = vec![0u8; (w * h * 4) as usize];
-    let dc = GetDC(HWND::default());
-    let lines = GetDIBits(
-        dc,
-        hbm,
-        0,
-        h as u32,
-        Some(buf.as_mut_ptr() as *mut c_void),
-        &mut bi,
-        DIB_RGB_COLORS,
-    );
-    ReleaseDC(HWND::default(), dc);
-    if lines == 0 {
-        return None;
+        };
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let dc = GetDC(HWND::default());
+        let lines = GetDIBits(
+            dc,
+            hbm,
+            0,
+            h as u32,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            &mut bi,
+            DIB_RGB_COLORS,
+        );
+        ReleaseDC(HWND::default(), dc);
+        if lines == 0 {
+            return None;
+        }
+        Some((buf, w as usize, h as usize))
     }
-    Some((buf, w as usize, h as usize))
 }
 
 fn bgra_to_image(mut buf: Vec<u8>, w: usize, h: usize) -> egui::ColorImage {
@@ -257,24 +260,26 @@ fn unhook_startup() {
 }
 
 unsafe extern "system" fn cbt_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code == HCBT_CREATEWND as i32 && STARTUP_HWND.load(Ordering::Relaxed) == 0 {
-        let cs = &*(*(lp.0 as *const CBT_CREATEWNDW)).lpcs;
-        let top_level = cs.hwndParent.is_invalid() && (cs.style & WS_CHILD.0 as i32) == 0;
-        if top_level
-            && !cs.lpszName.is_null()
-            && cs.lpszName.to_string().is_ok_and(|t| t == crate::APP_NAME)
-        {
-            let hwnd = HWND(wp.0 as *mut c_void);
-            if SetWindowSubclass(hwnd, Some(startup_subclass), STARTUP_SUBCLASS, 0).as_bool() {
-                STARTUP_HWND.store(wp.0 as isize, Ordering::Relaxed);
+    unsafe {
+        if code == HCBT_CREATEWND as i32 && STARTUP_HWND.load(Ordering::Relaxed) == 0 {
+            let cs = &*(*(lp.0 as *const CBT_CREATEWNDW)).lpcs;
+            let top_level = cs.hwndParent.is_invalid() && (cs.style & WS_CHILD.0 as i32) == 0;
+            if top_level
+                && !cs.lpszName.is_null()
+                && cs.lpszName.to_string().is_ok_and(|t| t == crate::APP_NAME)
+            {
+                let hwnd = HWND(wp.0 as *mut c_void);
+                if SetWindowSubclass(hwnd, Some(startup_subclass), STARTUP_SUBCLASS, 0).as_bool() {
+                    STARTUP_HWND.store(wp.0 as isize, Ordering::Relaxed);
+                }
             }
         }
+        let r = CallNextHookEx(None, code, wp, lp);
+        if STARTUP_HWND.load(Ordering::Relaxed) != 0 {
+            unhook_startup(); // ana pencere bulundu, kancaya artık gerek yok
+        }
+        r
     }
-    let r = CallNextHookEx(None, code, wp, lp);
-    if STARTUP_HWND.load(Ordering::Relaxed) != 0 {
-        unhook_startup(); // ana pencere bulundu, kancaya artık gerek yok
-    }
-    r
 }
 
 unsafe extern "system" fn startup_subclass(
@@ -285,17 +290,19 @@ unsafe extern "system" fn startup_subclass(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
-    match msg {
-        WM_CREATE => {
-            let r = DefSubclassProc(hwnd, msg, wp, lp);
-            set_cloak(hwnd.0 as isize, true);
-            r
+    unsafe {
+        match msg {
+            WM_CREATE => {
+                let r = DefSubclassProc(hwnd, msg, wp, lp);
+                set_cloak(hwnd.0 as isize, true);
+                r
+            }
+            WM_SHOWWINDOW if wp.0 != 0 => {
+                set_cloak(hwnd.0 as isize, true);
+                DefSubclassProc(hwnd, msg, wp, lp)
+            }
+            _ => DefSubclassProc(hwnd, msg, wp, lp),
         }
-        WM_SHOWWINDOW if wp.0 != 0 => {
-            set_cloak(hwnd.0 as isize, true);
-            DefSubclassProc(hwnd, msg, wp, lp)
-        }
-        _ => DefSubclassProc(hwnd, msg, wp, lp),
     }
 }
 
@@ -355,27 +362,23 @@ pub fn is_maximized(hwnd: isize) -> bool {
 }
 /// Pencereyi büyütülmüş duruma geçirir veya geri getirir.
 ///
-/// `WM_SYSCOMMAND` kullanılır çünkü pencere durumunu (`IsZoomed`, görev çubuğu
-/// davranışı, sonraki geri getirme konumu) Windows'un kendi yolu yönetir.
-///
-/// Geçiş animasyonu yok: çerçevesiz pencerede (`WS_CAPTION` yok,
-/// `DWMNCRP_DISABLED`) DWM kendi büyütme animasyonunu çalıştırmıyor, pencereyi
-/// kare kare kendimiz boyutlandırmak da her adımda arayüzün yeniden yerleşmesine
-/// ve takas zincirinin yeniden kurulmasına yol açıyor (titrek ve bozuk görünüm).
+/// `ShowWindow` kullanılır: `WM_SYSCOMMAND` doğrudan gönderildiğinde DWM'nin
+/// geçiş animasyonu atlanıyordu. Görünmez çerçeve stilleri (`system::apply_animation_frame`)
+/// ve `WM_NCCALCSIZE -> 0` sayesinde DWM yine de animasyonu çalıştırır; sistem
+/// başlığı görünmez çünkü istemci alanı pencerenin tamamını kaplar.
 pub fn toggle_maximize(hwnd: isize, maximized: bool) {
     unsafe {
         let hwnd = HWND(hwnd as *mut c_void);
-        let cmd = if maximized { SC_RESTORE } else { SC_MAXIMIZE };
-        SendMessageW(hwnd, WM_SYSCOMMAND, WPARAM(cmd as usize), LPARAM(0));
+        let _ = ShowWindow(hwnd, if maximized { SW_RESTORE } else { SW_MAXIMIZE });
     }
 }
 
-/// Pencereyi görev çubuğuna küçültür. Küçültme animasyonunu kabuk çalıştırır,
-/// bu yüzden burada ayrıca bir şey yapılmaz.
+/// Pencereyi görev çubuğuna küçültür. Animasyonu DWM yapar; `ShowWindow`
+/// doğru yolu izler, kare kare yeniden boyutlandırma gerekmez.
 pub fn minimize_window(hwnd: isize) {
     unsafe {
         let hwnd = HWND(hwnd as *mut c_void);
-        SendMessageW(hwnd, WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
+        let _ = ShowWindow(hwnd, SW_MINIMIZE);
     }
 }
 
@@ -387,109 +390,113 @@ unsafe extern "system" fn subclass_proc(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
-    // Metin ölçeği, vurgu rengi, animasyonlar veya tema değişti
-    if msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED {
-        crate::system::mark_dirty();
-        crate::system::repaint();
-    }
-    if msg == WM_GETMINMAXINFO {
-        // Büyütülmüş pencere görev çubuğunun altına girmesin: en büyük konum ve
-        // boyut monitörün *çalışma alanına* (`rcWork`) sınırlanır. Bu olmadan
-        // Windows pencereyi tüm ekrana açıyor ve alt bilgi çubuğu görev
-        // çubuğunun üstüne biniyor.
-        if lp.0 != 0 {
-            if let Some((work, mon)) = work_area(hwnd) {
-                let mmi = &mut *(lp.0 as *mut MINMAXINFO);
-                mmi.ptMaxPosition.x = work.left - mon.left;
-                mmi.ptMaxPosition.y = work.top - mon.top;
-                mmi.ptMaxSize.x = work.right - work.left;
-                mmi.ptMaxSize.y = work.bottom - work.top;
-            }
+    unsafe {
+        // Metin ölçeği, vurgu rengi, animasyonlar veya tema değişti
+        if msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED {
+            crate::system::mark_dirty();
+            crate::system::repaint();
         }
-    }
-    if msg == WM_NCCALCSIZE && wp.0 != 0 {
-        // Kendi başlık çubuğumuzu çiziyoruz; DWM'nin sistem başlığını (ve
-        // ikinci bir düğme takımını) çizmemesi için istemci alanı pencerenin
-        // tamamını kaplar.
-        if IsZoomed(hwnd).as_bool() {
-            // Büyütülmüş pencere, gölge için çalışma alanının 8 px dışına
-            // taşar. İstemci alanını çalışma alanına sabitlersek içerik
-            // (alt bilgi çubuğu dahil) görev çubuğunun tam üstünde biter.
-            if let Some((work, _)) = work_area(hwnd) {
-                let r = &mut *(lp.0 as *mut RECT);
-                r.left = work.left;
-                r.top = work.top;
-                r.right = work.right;
-                r.bottom = work.bottom;
-            }
-        }
-        return LRESULT(0);
-    }
-    if msg == WM_NCHITTEST {
-        // İstemci alanı çerçeveye yayıldığı için varsayılan yanıt HTCAPTION olur;
-        // egui'nin tıklamaları alabilmesi için kenarlar dışında HTCLIENT'e zorlanır.
-        // Pencere taşıma `ViewportCommand::StartDrag` ile yapıldığından etkilenmez.
-        if let Some(edge) = resize_edge(hwnd, lp) {
-            return LRESULT(edge as isize);
-        }
-        return LRESULT(HTCLIENT as isize);
-    }
-    if matches!(
-        msg,
-        WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR | WM_MENUSELECT
-    ) {
-        let handled = ACTIVE_MENU.with(|m| {
-            let m = m.borrow();
-            let cm = m.as_ref()?;
-            if let Ok(cm3) = cm.cast::<IContextMenu3>() {
-                let mut res = LRESULT(0);
-                if cm3.HandleMenuMsg2(msg, wp, lp, Some(&mut res)).is_ok() {
-                    return Some(res);
-                }
-            } else if let Ok(cm2) = cm.cast::<IContextMenu2>() {
-                if cm2.HandleMenuMsg(msg, wp, lp).is_ok() {
-                    return Some(LRESULT(0));
+        if msg == WM_GETMINMAXINFO {
+            // Büyütülmüş pencere görev çubuğunun altına girmesin: en büyük konum ve
+            // boyut monitörün *çalışma alanına* (`rcWork`) sınırlanır. Bu olmadan
+            // Windows pencereyi tüm ekrana açıyor ve alt bilgi çubuğu görev
+            // çubuğunun üstüne biniyor.
+            if lp.0 != 0 {
+                if let Some((work, mon)) = work_area(hwnd) {
+                    let mmi = &mut *(lp.0 as *mut MINMAXINFO);
+                    mmi.ptMaxPosition.x = work.left - mon.left;
+                    mmi.ptMaxPosition.y = work.top - mon.top;
+                    mmi.ptMaxSize.x = work.right - work.left;
+                    mmi.ptMaxSize.y = work.bottom - work.top;
                 }
             }
-            None
-        });
-        if let Some(r) = handled {
-            return r;
         }
+        if msg == WM_NCCALCSIZE && wp.0 != 0 {
+            // Kendi başlık çubuğumuzu çiziyoruz; DWM'nin sistem başlığını (ve
+            // ikinci bir düğme takımını) çizmemesi için istemci alanı pencerenin
+            // tamamını kaplar.
+            if IsZoomed(hwnd).as_bool() {
+                // Büyütülmüş pencere, gölge için çalışma alanının 8 px dışına
+                // taşar. İstemci alanını çalışma alanına sabitlersek içerik
+                // (alt bilgi çubuğu dahil) görev çubuğunun tam üstünde biter.
+                if let Some((work, _)) = work_area(hwnd) {
+                    let r = &mut *(lp.0 as *mut RECT);
+                    r.left = work.left;
+                    r.top = work.top;
+                    r.right = work.right;
+                    r.bottom = work.bottom;
+                }
+            }
+            return LRESULT(0);
+        }
+        if msg == WM_NCHITTEST {
+            // İstemci alanı çerçeveye yayıldığı için varsayılan yanıt HTCAPTION olur;
+            // egui'nin tıklamaları alabilmesi için kenarlar dışında HTCLIENT'e zorlanır.
+            // Pencere taşıma `ViewportCommand::StartDrag` ile yapıldığından etkilenmez.
+            if let Some(edge) = resize_edge(hwnd, lp) {
+                return LRESULT(edge as isize);
+            }
+            return LRESULT(HTCLIENT as isize);
+        }
+        if matches!(
+            msg,
+            WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR | WM_MENUSELECT
+        ) {
+            let handled = ACTIVE_MENU.with(|m| {
+                let m = m.borrow();
+                let cm = m.as_ref()?;
+                if let Ok(cm3) = cm.cast::<IContextMenu3>() {
+                    let mut res = LRESULT(0);
+                    if cm3.HandleMenuMsg2(msg, wp, lp, Some(&mut res)).is_ok() {
+                        return Some(res);
+                    }
+                } else if let Ok(cm2) = cm.cast::<IContextMenu2>() {
+                    if cm2.HandleMenuMsg(msg, wp, lp).is_ok() {
+                        return Some(LRESULT(0));
+                    }
+                }
+                None
+            });
+            if let Some(r) = handled {
+                return r;
+            }
+        }
+        DefSubclassProc(hwnd, msg, wp, lp)
     }
-    DefSubclassProc(hwnd, msg, wp, lp)
 }
 
 /// Kenarlıksız pencerede kenarlardan boyutlandırma: imleç kenara yakınsa ilgili HT kodu.
 unsafe fn resize_edge(hwnd: HWND, lp: LPARAM) -> Option<u32> {
-    if IsZoomed(hwnd).as_bool() {
-        return None;
+    unsafe {
+        if IsZoomed(hwnd).as_bool() {
+            return None;
+        }
+        let mut r = RECT::default();
+        GetWindowRect(hwnd, &mut r).ok()?;
+        let (x, y) = (
+            (lp.0 & 0xFFFF) as i16 as i32,
+            ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+        );
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) as i32;
+        let b = 6 * dpi / 96;
+        let (l, rt, t, bt) = (
+            x < r.left + b,
+            x >= r.right - b,
+            y < r.top + b,
+            y >= r.bottom - b,
+        );
+        Some(match (l, rt, t, bt) {
+            (true, _, true, _) => HTTOPLEFT,
+            (_, true, true, _) => HTTOPRIGHT,
+            (true, _, _, true) => HTBOTTOMLEFT,
+            (_, true, _, true) => HTBOTTOMRIGHT,
+            (true, ..) => HTLEFT,
+            (_, true, ..) => HTRIGHT,
+            (_, _, true, _) => HTTOP,
+            (.., true) => HTBOTTOM,
+            _ => return None,
+        })
     }
-    let mut r = RECT::default();
-    GetWindowRect(hwnd, &mut r).ok()?;
-    let (x, y) = (
-        (lp.0 & 0xFFFF) as i16 as i32,
-        ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
-    );
-    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) as i32;
-    let b = 6 * dpi / 96;
-    let (l, rt, t, bt) = (
-        x < r.left + b,
-        x >= r.right - b,
-        y < r.top + b,
-        y >= r.bottom - b,
-    );
-    Some(match (l, rt, t, bt) {
-        (true, _, true, _) => HTTOPLEFT,
-        (_, true, true, _) => HTTOPRIGHT,
-        (true, _, _, true) => HTBOTTOMLEFT,
-        (_, true, _, true) => HTBOTTOMRIGHT,
-        (true, ..) => HTLEFT,
-        (_, true, ..) => HTRIGHT,
-        (_, _, true, _) => HTTOP,
-        (.., true) => HTBOTTOM,
-        _ => return None,
-    })
 }
 
 pub enum MenuResult {
@@ -554,56 +561,58 @@ pub fn background_context_menu(hwnd: isize, folder: &Path, extended: bool) -> Me
 
 /// Yerel menüyü gösterir, seçilen komutu işler. Menüyü kendisi yok eder.
 unsafe fn run_native(cm: &IContextMenu, menu: HMENU, hwnd: HWND) -> MenuResult {
-    let mut pt = POINT::default();
-    let _ = GetCursorPos(&mut pt);
-    ACTIVE_MENU.with(|m| *m.borrow_mut() = Some(cm.clone()));
-    // TrackPopupMenuEx can dismiss immediately when its owner is not foreground.
-    // This occurs when the menu is opened from the app's custom egui context menu.
-    let _ = SetForegroundWindow(hwnd);
-    let cmd = TrackPopupMenuEx(
-        menu,
-        (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
-        pt.x,
-        pt.y,
-        hwnd,
-        None,
-    );
-    ACTIVE_MENU.with(|m| *m.borrow_mut() = None);
-    // Required by Windows to complete foreground activation for popup menus.
-    let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
-    let _ = DestroyMenu(menu);
-    if cmd.0 <= 0 {
-        return MenuResult::None;
-    }
-    let id = (cmd.0 - 1) as usize;
-    let mut verb = [0u16; 64];
-    if cm
-        .GetCommandString(
-            id,
-            GCS_VERBW,
+    unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        ACTIVE_MENU.with(|m| *m.borrow_mut() = Some(cm.clone()));
+        // TrackPopupMenuEx can dismiss immediately when its owner is not foreground.
+        // This occurs when the menu is opened from the app's custom egui context menu.
+        let _ = SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenuEx(
+            menu,
+            (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
+            pt.x,
+            pt.y,
+            hwnd,
             None,
-            PSTR(verb.as_mut_ptr() as *mut u8),
-            verb.len() as u32,
-        )
-        .is_ok()
-    {
-        let len = verb.iter().position(|&c| c == 0).unwrap_or(0);
-        if String::from_utf16_lossy(&verb[..len]).eq_ignore_ascii_case("rename") {
-            return MenuResult::Rename;
+        );
+        ACTIVE_MENU.with(|m| *m.borrow_mut() = None);
+        // Required by Windows to complete foreground activation for popup menus.
+        let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(menu);
+        if cmd.0 <= 0 {
+            return MenuResult::None;
         }
+        let id = (cmd.0 - 1) as usize;
+        let mut verb = [0u16; 64];
+        if cm
+            .GetCommandString(
+                id,
+                GCS_VERBW,
+                None,
+                PSTR(verb.as_mut_ptr() as *mut u8),
+                verb.len() as u32,
+            )
+            .is_ok()
+        {
+            let len = verb.iter().position(|&c| c == 0).unwrap_or(0);
+            if String::from_utf16_lossy(&verb[..len]).eq_ignore_ascii_case("rename") {
+                return MenuResult::Rename;
+            }
+        }
+        let info = CMINVOKECOMMANDINFOEX {
+            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
+            fMask: 0x4000 | 0x2000_0000, // CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE
+            hwnd,
+            lpVerb: PCSTR(id as *const u8),
+            lpVerbW: PCWSTR(id as *const u16),
+            nShow: SW_SHOWNORMAL.0,
+            ptInvoke: pt,
+            ..Default::default()
+        };
+        let _ = cm.InvokeCommand(&info as *const _ as *const CMINVOKECOMMANDINFO);
+        MenuResult::Invoked
     }
-    let info = CMINVOKECOMMANDINFOEX {
-        cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-        fMask: 0x4000 | 0x2000_0000, // CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE
-        hwnd,
-        lpVerb: PCSTR(id as *const u8),
-        lpVerbW: PCWSTR(id as *const u16),
-        nShow: SW_SHOWNORMAL.0,
-        ptInvoke: pt,
-        ..Default::default()
-    };
-    let _ = cm.InvokeCommand(&info as *const _ as *const CMINVOKECOMMANDINFO);
-    MenuResult::Invoked
 }
 
 // ---------------------------------------------------------------- menü ağacı (egui ile çizmek için)
@@ -807,102 +816,108 @@ impl ShellMenu {
 
 /// MENU_ITEM satırlarını özyinelemeli okur. Geciken alt menüler için WM_INITMENUPOPUP gönderilir.
 unsafe fn read_menu(cm: &IContextMenu, hmenu: HMENU, depth: usize) -> Vec<ShellMenuItem> {
-    let count = GetMenuItemCount(hmenu);
-    let mut out = Vec::new();
-    for i in 0..count {
-        let mut buf = [0u16; 256];
-        let mask = MIIM_ID.0
-            | MIIM_STATE.0
-            | MIIM_FTYPE.0
-            | MIIM_SUBMENU.0
-            | MIIM_STRING.0
-            | MIIM_BITMAP.0;
-        let mut mii = MENUITEMINFOW {
-            cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
-            fMask: MENU_ITEM_MASK(mask),
-            dwTypeData: PWSTR(buf.as_mut_ptr()),
-            cch: buf.len() as u32,
-            ..Default::default()
-        };
-        if GetMenuItemInfoW(hmenu, i as u32, true, &mut mii).is_err() {
-            continue;
-        }
-        if mii.fType.0 & MFT_SEPARATOR.0 != 0 {
-            out.push(ShellMenuItem::sep());
-            continue;
-        }
-        let mut label = label_from(&buf);
-        if label.is_empty() {
-            // Sahipli çizilen (owner-draw) satırlarda metin GetMenuStringW ile gelir
-            let mut sbuf = [0u16; 256];
-            let n = GetMenuStringW(hmenu, mii.wID, Some(&mut sbuf), MF_BYCOMMAND);
-            if n > 0 {
-                label = label_from(&sbuf);
-            }
-        }
-        if label.is_empty() && mii.hSubMenu.is_invalid() {
-            continue;
-        }
-        let verb = if mii.wID != 0 {
-            Some(command_verb(cm, mii.wID))
-        } else {
-            None
-        };
-        if let Some(v) = &verb {
-            if SKIP_VERBS.contains(&v.as_str()) {
+    unsafe {
+        let count = GetMenuItemCount(hmenu);
+        let mut out = Vec::new();
+        for i in 0..count {
+            let mut buf = [0u16; 256];
+            let mask = MIIM_ID.0
+                | MIIM_STATE.0
+                | MIIM_FTYPE.0
+                | MIIM_SUBMENU.0
+                | MIIM_STRING.0
+                | MIIM_BITMAP.0;
+            let mut mii = MENUITEMINFOW {
+                cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                fMask: MENU_ITEM_MASK(mask),
+                dwTypeData: PWSTR(buf.as_mut_ptr()),
+                cch: buf.len() as u32,
+                ..Default::default()
+            };
+            if GetMenuItemInfoW(hmenu, i as u32, true, &mut mii).is_err() {
                 continue;
             }
+            if mii.fType.0 & MFT_SEPARATOR.0 != 0 {
+                out.push(ShellMenuItem::sep());
+                continue;
+            }
+            let mut label = label_from(&buf);
+            if label.is_empty() {
+                // Sahipli çizilen (owner-draw) satırlarda metin GetMenuStringW ile gelir
+                let mut sbuf = [0u16; 256];
+                let n = GetMenuStringW(hmenu, mii.wID, Some(&mut sbuf), MF_BYCOMMAND);
+                if n > 0 {
+                    label = label_from(&sbuf);
+                }
+            }
+            if label.is_empty() && mii.hSubMenu.is_invalid() {
+                continue;
+            }
+            let verb = if mii.wID != 0 {
+                Some(command_verb(cm, mii.wID))
+            } else {
+                None
+            };
+            if let Some(v) = &verb {
+                if SKIP_VERBS.contains(&v.as_str()) {
+                    continue;
+                }
+            }
+            if SKIP_LABELS.contains(&label.to_lowercase().as_str()) {
+                continue;
+            }
+            let children = if !mii.hSubMenu.is_invalid() && depth < 4 {
+                init_submenu(cm, mii.hSubMenu);
+                read_menu(cm, mii.hSubMenu, depth + 1)
+            } else {
+                vec![]
+            };
+            let icon = if !mii.hbmpItem.is_invalid() {
+                hbitmap_to_image(mii.hbmpItem)
+            } else {
+                None
+            };
+            out.push(ShellMenuItem {
+                id: mii.wID,
+                label,
+                enabled: mii.fState.0 & MFS_DISABLED.0 == 0,
+                checked: mii.fState.0 & MFS_CHECKED.0 != 0,
+                separator: false,
+                children,
+                icon,
+            });
         }
-        if SKIP_LABELS.contains(&label.to_lowercase().as_str()) {
-            continue;
-        }
-        let children = if !mii.hSubMenu.is_invalid() && depth < 4 {
-            init_submenu(cm, mii.hSubMenu);
-            read_menu(cm, mii.hSubMenu, depth + 1)
-        } else {
-            vec![]
-        };
-        let icon = if !mii.hbmpItem.is_invalid() {
-            hbitmap_to_image(mii.hbmpItem)
-        } else {
-            None
-        };
-        out.push(ShellMenuItem {
-            id: mii.wID,
-            label,
-            enabled: mii.fState.0 & MFS_DISABLED.0 == 0,
-            checked: mii.fState.0 & MFS_CHECKED.0 != 0,
-            separator: false,
-            children,
-            icon,
-        });
+        out
     }
-    out
 }
 
 /// Alt menüler gecikmeli doluyorsa (Send To, 7-Zip…) WM_INITMENUPOPUP ile doldurtur.
 unsafe fn init_submenu(cm: &IContextMenu, hmenu: HMENU) {
-    if let Ok(cm2) = cm.cast::<IContextMenu2>() {
-        let _ = cm2.HandleMenuMsg(WM_INITMENUPOPUP, WPARAM(hmenu.0 as usize), LPARAM(0));
+    unsafe {
+        if let Ok(cm2) = cm.cast::<IContextMenu2>() {
+            let _ = cm2.HandleMenuMsg(WM_INITMENUPOPUP, WPARAM(hmenu.0 as usize), LPARAM(0));
+        }
     }
 }
 
 unsafe fn command_verb(cm: &IContextMenu, id: u32) -> String {
-    let mut buf = [0u16; 128];
-    if cm
-        .GetCommandString(
-            (id - 1) as usize,
-            GCS_VERBW,
-            None,
-            PSTR(buf.as_mut_ptr() as *mut u8),
-            buf.len() as u32,
-        )
-        .is_err()
-    {
-        return String::new();
+    unsafe {
+        let mut buf = [0u16; 128];
+        if cm
+            .GetCommandString(
+                (id - 1) as usize,
+                GCS_VERBW,
+                None,
+                PSTR(buf.as_mut_ptr() as *mut u8),
+                buf.len() as u32,
+            )
+            .is_err()
+        {
+            return String::new();
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+        String::from_utf16_lossy(&buf[..len]).to_lowercase()
     }
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
-    String::from_utf16_lossy(&buf[..len]).to_lowercase()
 }
 
 /// Menü etiketini sadeleştirir: `&` kısayol işaretleri ve sekme sonrası hizalamayı atar.

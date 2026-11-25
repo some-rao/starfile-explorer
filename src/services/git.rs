@@ -2,13 +2,22 @@
 //! dosya durumları.
 //!
 //! Dal adı her zaman `.git/HEAD` dosyasından okunur (hızlı, `git` gerekmez).
-//! Dosya harfleri (`M`, `A`, `?`, ...) yalnızca `git` kuruluysa
-//! `git status --porcelain=v2` ile alınır; yoksa sütun yalnızca dal gösterir.
+//! Dosya durumları (`M`, `A`, `?`, `!`, ...) yalnızca `git` kuruluysa
+//! `git status --porcelain=v2 --ignored` ile alınır. Arayüz bunları satır içi
+//! rozetlerde gösterir; klasör rozetleri alt öğelerden türetilir.
 //! Tüm çağrılar engelleyicidir; UI iş parçacığından **çağrılmamalıdır**.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// Satır içinde gösterilecek durum rozeti. Öncelik: `Modified > Untracked > Ignored`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitBadge {
+    Modified,
+    Untracked,
+    Ignored,
+}
 
 #[derive(Clone, Default)]
 pub struct GitInfo {
@@ -22,8 +31,53 @@ pub struct GitInfo {
 }
 
 impl GitInfo {
-    pub fn file_state(&self, p: &Path) -> Option<char> {
-        self.files.get(p).copied()
+    /// Tek bir dosyanın rozeti. `M`/`A`/`R`/`D`/`U` changed, `?` untracked, `!` ignored.
+    pub fn file_badge(&self, p: &Path) -> Option<GitBadge> {
+        badge_for(self.files.get(p).copied()?)
+    }
+
+    /// Klasör rozetlerini bir kez hesaplar: her durumlu dosyanın depo köküne
+    /// kadar olan üst dizinlerini işaretler. Satır başına tarama gerekmez.
+    pub fn folder_badges(&self) -> HashMap<PathBuf, GitBadge> {
+        let mut out: HashMap<PathBuf, GitBadge> = HashMap::new();
+        for path in self.files.keys() {
+            let Some(c) = self.files.get(path).copied() else {
+                continue;
+            };
+            let Some(badge) = badge_for(c) else {
+                continue;
+            };
+            for dir in path.ancestors().skip(1) {
+                if !dir.starts_with(&self.root) {
+                    break;
+                }
+                let slot = out.entry(dir.to_path_buf()).or_insert(badge);
+                if badge_rank(badge) > badge_rank(*slot) {
+                    *slot = badge;
+                }
+                if dir == self.root {
+                    break;
+                }
+            }
+        }
+        out
+    }
+}
+
+fn badge_for(c: char) -> Option<GitBadge> {
+    match c {
+        '?' => Some(GitBadge::Untracked),
+        '!' => Some(GitBadge::Ignored),
+        'M' | 'A' | 'R' | 'C' | 'D' | 'U' => Some(GitBadge::Modified),
+        _ => None,
+    }
+}
+
+fn badge_rank(b: GitBadge) -> u8 {
+    match b {
+        GitBadge::Modified => 3,
+        GitBadge::Untracked => 2,
+        GitBadge::Ignored => 1,
     }
 }
 
@@ -109,6 +163,7 @@ fn run_status(root: &Path) -> Option<Status> {
             "-z",
             "--branch",
             "--untracked-files=normal",
+            "--ignored=matching",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -150,10 +205,12 @@ fn parse_status(out: &str, root: &Path) -> Status {
         if bytes.len() < 3 {
             continue;
         }
-        // `? <yol>` — izlenmeyen
-        if bytes[0] == b'?' && bytes[1] == b' ' {
-            st.dirty = true;
-            st.files.insert(root.join(&rec[2..]), '?');
+        // `? <yol>` — izlenmeyen, `! <yol>` — yok sayılan
+        if (bytes[0] == b'?' || bytes[0] == b'!') && bytes[1] == b' ' {
+            if bytes[0] == b'?' {
+                st.dirty = true;
+            }
+            st.files.insert(root.join(&rec[2..]), bytes[0] as char);
             continue;
         }
         // `1 XY ...`, `2 XY ...` (yeniden adlandırma), `u XY ...` (çakışma)
@@ -224,5 +281,38 @@ mod tests {
         assert_eq!(status_letter(".M"), 'M');
         assert_eq!(status_letter("MM"), 'M');
         assert_eq!(status_letter(".."), ' ');
+    }
+
+    #[test]
+    fn ignored_entries_are_parsed_without_marking_repo_dirty() {
+        let text = "1 .M N... 100644 100644 100644 aaa bbb src/app.rs\0! build/out.log\0";
+        let root = Path::new("C:\\repo");
+        let st = parse_status(text, root);
+        assert!(st.dirty);
+        assert_eq!(st.files.get(&root.join("build/out.log")), Some(&'!'));
+        assert_eq!(st.files.get(&root.join("src/app.rs")), Some(&'M'));
+    }
+
+    #[test]
+    fn folder_badges_bubble_up_with_priority() {
+        let root = PathBuf::from("C:\\repo");
+        let info = GitInfo {
+            root: root.clone(),
+            files: [
+                (root.join("a/b/modified.rs"), 'M'),
+                (root.join("a/c/untracked.md"), '?'),
+                (root.join("d/ignored.log"), '!'),
+            ]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        let badges = info.folder_badges();
+        assert_eq!(badges.get(&root.join("a")), Some(&GitBadge::Modified));
+        assert_eq!(badges.get(&root.join("a/b")), Some(&GitBadge::Modified));
+        assert_eq!(badges.get(&root.join("a/c")), Some(&GitBadge::Untracked));
+        assert_eq!(badges.get(&root.join("d")), Some(&GitBadge::Ignored));
+        assert_eq!(badges.get(&root), Some(&GitBadge::Modified));
+        assert_eq!(info.file_badge(&root.join("d/ignored.log")), Some(GitBadge::Ignored));
     }
 }

@@ -1,6 +1,5 @@
 //! Dosya sistemi tarafı: girdiler, sıralama, desen eşleme, arka plan yükleyici/arama/işler.
 
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -9,349 +8,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
-use serde::{Deserialize, Serialize};
+use crate::models::entry::ATTR_REPARSE;
+use crate::models::query::Query;
 
-use crate::query::Query;
+pub use crate::models::entry::{
+    attributes, icon, is_hidden_attr, is_image, kind_label, Entry, ATTR_DIR,
+};
+pub use crate::models::preview::PreviewData;
+pub use crate::models::sort::{compare, date_group, natural_cmp, SortKey, DATE_GROUPS};
+pub use crate::utils::{format_size, format_time};
 
-const ATTR_READONLY: u32 = 0x1;
-const ATTR_HIDDEN: u32 = 0x2;
-const ATTR_SYSTEM: u32 = 0x4;
-pub const ATTR_DIR: u32 = 0x10;
-const ATTR_REPARSE: u32 = 0x400;
-
-/// Windows dosya öznitelikleri. Diğer sistemlerde aynı bitler üretilir:
-/// adı nokta ile başlayan gizli, sembolik bağlantı "reparse point" sayılır.
-#[cfg(windows)]
-pub fn attributes(_path: &Path, md: &fs::Metadata) -> u32 {
-    use std::os::windows::fs::MetadataExt;
-    md.file_attributes()
-}
-
-#[cfg(not(windows))]
-pub fn attributes(path: &Path, md: &fs::Metadata) -> u32 {
-    let mut a = 0;
-    if md.file_type().is_symlink() {
-        a |= ATTR_REPARSE;
-        if fs::metadata(path).is_ok_and(|m| m.is_dir()) {
-            a |= ATTR_DIR;
-        }
-    } else if md.is_dir() {
-        a |= ATTR_DIR;
-    }
-    if path
-        .file_name()
-        .is_some_and(|n| n.as_encoded_bytes().first() == Some(&b'.'))
-    {
-        a |= ATTR_HIDDEN;
-    }
-    a
-}
-
-/// Gizli ya da sistem dosyası
-pub fn is_hidden_attr(a: u32) -> bool {
-    a & (ATTR_HIDDEN | ATTR_SYSTEM) != 0
-}
-
-#[derive(Clone)]
-pub struct Entry {
-    pub name: String,
-    pub name_lower: String,
-    pub path: PathBuf,
-    pub is_dir: bool,
-    pub size: u64,
-    pub modified: Option<SystemTime>,
-    pub created: Option<SystemTime>,
-    pub hidden: bool,
-    pub ext: String,
-    /// Sıradan klasör: ikonu standart klasör ikonudur, tüm bu klasörler tek ikonu paylaşır.
-    /// Windows klasöre özel ikonu (desktop.ini) yalnızca salt okunur ya da sistem
-    /// özniteliği varsa uygular; bağlantı noktaları da ayrı tutulur.
-    pub plain_dir: bool,
-    /// Önceden biçimlenmiş değiştirme tarihi ("gün.ay.yıl saat:dakika").
-    /// Liste satırı her karede yazması için krono dönüşümü tekrarlanmasın.
-    pub time_label: String,
-}
-
-impl Entry {
-    pub fn from_metadata(path: PathBuf, md: &fs::Metadata) -> Entry {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.to_string_lossy().into_owned());
-        let attrs = attributes(&path, md);
-        let is_dir = attrs & ATTR_DIR != 0;
-        let ext = if is_dir {
-            String::new()
-        } else {
-            path.extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default()
-        };
-        Entry {
-            name_lower: name.to_lowercase(),
-            name,
-            path,
-            is_dir,
-            size: if is_dir { 0 } else { md.len() },
-            modified: md.modified().ok(),
-            created: md.created().ok(),
-            hidden: is_hidden_attr(attrs),
-            ext,
-            plain_dir: cfg!(windows)
-                && is_dir
-                && attrs & (ATTR_READONLY | ATTR_SYSTEM | ATTR_REPARSE) == 0,
-            time_label: format_time(md.modified().ok()),
-        }
-    }
-}
-
-// ---------------------------------------------------------------- sıralama
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Debug)]
-pub enum SortKey {
-    #[default]
-    Name,
-    Modified,
-    Type,
-    Size,
-}
-
-/// "dosya2" < "dosya10" olacak şekilde doğal karşılaştırma. Bellek ayırmaz: on binlerce
-/// öğeyi sıralarken her karşılaştırmada String oluşturmak belirgin takılmaya yol açıyordu.
-/// UTF-8 bayt sırası kod noktası sırasıyla aynıdır; rakamlar tek bayttır.
-pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        let (ca, cb) = (a[i], b[j]);
-        if ca.is_ascii_digit() && cb.is_ascii_digit() {
-            let digits = |s: &[u8], mut k: usize| {
-                while k < s.len() && s[k] == b'0' {
-                    k += 1;
-                }
-                let start = k;
-                while k < s.len() && s[k].is_ascii_digit() {
-                    k += 1;
-                }
-                (start, k)
-            };
-            let (sa, ea) = digits(a, i);
-            let (sb, eb) = digits(b, j);
-            let o = (ea - sa)
-                .cmp(&(eb - sb))
-                .then_with(|| a[sa..ea].cmp(&b[sb..eb]));
-            if o != Ordering::Equal {
-                return o;
-            }
-            i = ea;
-            j = eb;
-        } else {
-            if ca != cb {
-                return ca.cmp(&cb);
-            }
-            i += 1;
-            j += 1;
-        }
-    }
-    (a.len() - i).cmp(&(b.len() - j))
-}
-
-pub fn compare(a: &Entry, b: &Entry, key: SortKey, asc: bool) -> Ordering {
-    // Explorer gibi: tarihe göre sıralarken klasörler dosyalarla karışır, diğerlerinde önce gelir
-    if key != SortKey::Modified && a.is_dir != b.is_dir {
-        return b.is_dir.cmp(&a.is_dir);
-    }
-    let name = || natural_cmp(&a.name_lower, &b.name_lower);
-    let o = match key {
-        SortKey::Name => name(),
-        SortKey::Size => a.size.cmp(&b.size).then_with(name),
-        SortKey::Modified => a.modified.cmp(&b.modified).then_with(name),
-        SortKey::Type => a.ext.cmp(&b.ext).then_with(name),
-    };
-    if asc {
-        o
-    } else {
-        o.reverse()
-    }
-}
-
-// ---------------------------------------------------------------- desen
-
-/// Boşlukla ayrılmış kelimelerin hepsi geçmeli; `*` veya `?` varsa joker karakter eşlemesi.
-#[derive(Clone)]
-pub struct Pattern {
-    glob: Option<Vec<char>>,
-    words: Vec<String>,
-}
-
-impl Pattern {
-    pub fn new(q: &str) -> Pattern {
-        let q = q.trim().to_lowercase();
-        if q.contains('*') || q.contains('?') {
-            Pattern {
-                glob: Some(q.chars().collect()),
-                words: vec![],
-            }
-        } else {
-            Pattern {
-                glob: None,
-                words: q.split_whitespace().map(str::to_owned).collect(),
-            }
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.glob.is_none() && self.words.is_empty()
-    }
-
-    pub fn matches(&self, name_lower: &str) -> bool {
-        match &self.glob {
-            Some(g) => wildcard(g, &name_lower.chars().collect::<Vec<_>>()),
-            None => self.words.iter().all(|w| name_lower.contains(w.as_str())),
-        }
-    }
-}
-
-fn wildcard(p: &[char], s: &[char]) -> bool {
-    let (mut pi, mut si, mut star, mut mark) = (0, 0, None, 0);
-    while si < s.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == s[si]) {
-            pi += 1;
-            si += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = Some(pi);
-            mark = si;
-            pi += 1;
-        } else if let Some(st) = star {
-            pi = st + 1;
-            mark += 1;
-            si = mark;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
-}
-
-// ---------------------------------------------------------------- biçimlendirme
-
-pub fn format_size(n: u64) -> String {
-    const U: [&str; 5] = ["bayt", "KB", "MB", "GB", "TB"];
-    if n < 1024 {
-        return crate::i18n::tf("{} bayt", &[&n]);
-    }
-    let mut v = n as f64;
-    let mut i = 0;
-    while v >= 1024.0 && i < U.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    let s = if v < 10.0 {
-        format!("{v:.2}")
-    } else if v < 100.0 {
-        format!("{v:.1}")
-    } else {
-        format!("{v:.0}")
-    };
-    format!("{} {}", s.replace('.', ","), U[i])
-}
-
-pub fn format_time(t: Option<SystemTime>) -> String {
-    match t {
-        Some(t) => chrono::DateTime::<chrono::Local>::from(t)
-            .format("%d.%m.%Y %H:%M")
-            .to_string(),
-        None => String::new(),
-    }
-}
-
-/// Explorer'ın "Değiştirme tarihi"ne göre grup adları, en yeniden en eskiye
-pub const DATE_GROUPS: [&str; 8] = [
-    "Bugün",
-    "Dün",
-    "Bu haftanın başlarında",
-    "Geçen hafta",
-    "Bu ayın başlarında",
-    "Geçen ay",
-    "Bu yılın başlarında",
-    "Uzun zaman önce",
-];
-
-/// `DATE_GROUPS` içindeki sıra
-pub fn date_group(t: Option<SystemTime>, now: chrono::DateTime<chrono::Local>) -> u8 {
-    use chrono::{Datelike, Duration as CDur};
-    let Some(t) = t else { return 7 };
-    let d = chrono::DateTime::<chrono::Local>::from(t).date_naive();
-    let today = now.date_naive();
-    if d >= today {
-        return 0;
-    }
-    if d == today - CDur::days(1) {
-        return 1;
-    }
-    let week_start = today - CDur::days(today.weekday().num_days_from_monday() as i64);
-    if d >= week_start {
-        return 2;
-    }
-    if d >= week_start - CDur::days(7) {
-        return 3;
-    }
-    let month_start = today.with_day(1).unwrap_or(today);
-    if d >= month_start {
-        return 4;
-    }
-    let last_month = month_start - CDur::days(1);
-    if d.year() == last_month.year() && d.month() == last_month.month() {
-        return 5;
-    }
-    if d.year() == today.year() {
-        return 6;
-    }
-    7
-}
-
-pub fn kind_label(e: &Entry) -> String {
-    if e.is_dir {
-        crate::i18n::t("Klasör").into()
-    } else if e.ext.is_empty() {
-        crate::i18n::t("Dosya").into()
-    } else {
-        crate::i18n::tf("{} dosyası", &[&e.ext.to_uppercase()])
-    }
-}
-
-pub fn is_image(ext: &str) -> bool {
-    matches!(
-        ext,
-        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "ico" | "svg"
-    )
-}
-
-pub fn icon(e: &Entry) -> &'static str {
-    if e.is_dir {
-        return "📁";
-    }
-    match e.ext.as_str() {
-        x if is_image(x) => "🖼",
-        "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "wma" | "opus" => "🎵",
-        "mp4" | "mkv" | "avi" | "mov" | "wmv" | "webm" | "flv" | "m4v" => "🎞",
-        "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "bz2" | "zst" | "cab" | "iso" => "📦",
-        "exe" | "msi" | "bat" | "cmd" | "ps1" | "dll" | "sys" | "com" => "⚙",
-        "pdf" => "📕",
-        "doc" | "docx" | "odt" | "rtf" | "xls" | "xlsx" | "csv" | "ppt" | "pptx" => "📊",
-        "lnk" | "url" => "🔗",
-        "txt" | "md" | "log" | "ini" | "cfg" | "json" | "toml" | "yaml" | "yml" | "xml"
-        | "html" | "css" | "js" | "ts" | "rs" | "py" | "c" | "cpp" | "h" | "cs" | "java" | "go"
-        | "lua" | "sh" => "📝",
-        _ => "📄",
-    }
-}
 
 // ---------------------------------------------------------------- dizin yükleyici
 
@@ -1224,13 +893,6 @@ pub fn read_children(dir: &Path, show_hidden: bool, limit: usize) -> Vec<Entry> 
     v
 }
 
-pub enum PreviewData {
-    Text(String),
-    /// Zip/Office/kurulum paketleri gibi ikili dosyalar: yalnızca meta veri
-    /// kartı gösterilir (klasör ve .zip ile aynı davranış).
-    Binary,
-    Error(String),
-}
 
 pub fn read_preview(path: &Path) -> PreviewData {
     let mut f = match fs::File::open(path) {
@@ -1260,6 +922,7 @@ pub fn read_preview(path: &Path) -> PreviewData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cmp::Ordering;
 
     #[cfg(not(windows))]
     #[test]

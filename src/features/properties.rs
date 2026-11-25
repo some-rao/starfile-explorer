@@ -943,7 +943,7 @@ fn dialog_builder(title: &str, size: egui::Vec2, pos: egui::Pos2) -> egui::Viewp
         .with_minimize_button(false)
         .with_maximize_button(false)
         .with_icon(
-            eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+            eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png"))
                 .unwrap_or_default(),
         )
 }

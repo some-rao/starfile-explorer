@@ -3,6 +3,13 @@
 Snapshot: `v0.7.0`, commit `850c108`, fork `some-rao/starfile` (upstream
 `some-rao/starfile-explorer`). All line references are relative to the repo root at that commit.
 
+Current layout (post-restructure): `src/app/` owns UI and application state, `src/models/`,
+`src/config/` and `src/utils/` hold pure data, `src/services/` holds filesystem/image/menu/update
+services, `src/platform/` holds the Windows/Unix twins, and `src/features/` holds self-contained
+features (previews, properties, palette, screenshot harness). Crate-root re-exports in `lib.rs`
+keep the old `crate::<name>` paths valid. Decisions and task state live in `decision.md` and
+`progress.md` at the repo root.
+
 Companion docs: [`workflows.md`](workflows.md) (end-to-end dataflow),
 [`low-level-design.md`](low-level-design.md) (per-file API reference and traps).
 
@@ -16,7 +23,7 @@ rendering, no web view, no Tauri/Electron.
 
 | Property | Value |
 |---|---|
-| Crate | `starfile` 0.7.0, edition 2021, MSRV 1.82 (`Cargo.toml:1-9`) |
+| Crate | `starfile` 0.8.0, edition 2024, MSRV 1.85 (`Cargo.toml:1-9`) |
 | UI | `eframe`/`egui`/`egui_extras` 0.31 with `persistence` |
 | Concurrency | `std::thread` + `mpsc`, `rayon` for bulk sort/search/size |
 | FS | `std::fs`, `trash` (Recycle Bin/XDG trash), `notify` (watcher) |
@@ -83,7 +90,7 @@ starfile.exe [path]
 | `src/system.rs` | ~200 | Windows text scale, animation setting, DPI awareness, AUMID, DWM rounded corners/immersive dark frame | always |
 | `src/wsl.rs` | ~75 | WSL distro discovery (`wsl.exe --list --quiet`, UTF-16LE fallback, 10 s cache) | Windows (stub elsewhere) |
 | `src/newfile.rs` | ~370 | "New" submenu document templates (other contributors' feature) | always |
-| `src/git.rs` | ~215 | Repository info: branch from `.git/HEAD`, file statuses via `git status --porcelain=v2` | always |
+| `src/services/git.rs` | ~230 | Repository info: branch from `.git/HEAD`, file statuses via `git status --porcelain=v2 --ignored`, folder badge aggregation | always |
 | `src/diag.rs` | ~60 | Console-less crash diagnostics (`%APPDATA%\StarFile\panic.log` + event trail) | always |
 | `src/shell.rs` | ~980 | Win32: `IShellItemImageFactory` icons, shell verb tree, type names, native context menu, OLE drag-out, DWM cloak, resize subclass | Windows |
 | `src/shell_unix.rs` | ~275 | freedesktop icons (theme lookup, SVG via resvg, `image` thumbnails), type names, stubs | non-Windows |
@@ -155,7 +162,12 @@ new ones if avoidable.
    - hand off to a resident instance (`win::hand_off`); exit if accepted;
    - `update::startup_guard()` (rollback logic);
    - `first_run` = no `app.ron` in eframe storage dir → open maximized (`main.rs:48`);
-   - window: borderless, 1060×640, min 640×400, app id `io.github.some_rao.StarFile`, DnD on;
+   - window: custom-drawn borderless look, 1060×640, min 640×400, app id `io.github.some_rao.StarFile`, DnD on.
+     The "borderless" look comes from `WM_NCCALCSIZE -> 0`, **not** from stripping the frame: the invisible
+     `WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX` flags are re-asserted every
+     frame (`platform/system.rs::ensure_animation_frame`), while DWM NC painting stays disabled so no native
+     caption/buttons are drawn; the style flags (not NC painting) keep minimize/maximize animation and
+     Win+arrow snapping working;
    - Windows: `shell::begin_startup_cloak()` installs a `WH_CBT` hook to DWM-cloak the window at creation
      (`shell.rs:191-250`), preventing a white flash before the GL surface is ready;
    - `app::prefetch_startup(start)` then `eframe::run_native`.

@@ -131,9 +131,24 @@ flat nav/command bars.
   when `scheme::active()` brightness matches.
 - `Chrome::of()` (679-730): surfaces egui paints itself (menus, popups, buttons, text edits).
 - `Caption` + `caption_button` (736-769): minimize/maximize/restore/close, close is red
-  `196,43,28` and pressed `148,22,16`.
+  `196,43,28` and pressed `148,22,16`. State changes go through `ShowWindow`
+  (`platform/shell.rs::minimize_window` / `toggle_maximize`), not `WM_SYSCOMMAND`, so DWM plays the
+  same animation as Explorer. `WM_NCCALCSIZE -> 0` still hides the native caption and buttons; the
+  invisible frame flags are re-applied by `platform/system.rs::ensure_animation_frame`. DWM NC
+  rendering stays **disabled** (`DWMNCRP_DISABLED`): enabling it paints a blue native caption and
+  a second, non-functional button set into the extended frame. The style flags — not NC painting —
+  are what keep the animation. Removing the style flags makes transitions instant.
+  On non-Windows there is no `hwnd`: the same buttons send
+  `ViewportCommand::Minimized` / `ViewportCommand::Maximized` to `winit`, and the desktop's window
+  manager decides whether the transition is animated. For 260 ms after the click the app keeps
+  repainting and defers optional background polls (images, subdirectories, peek) so it does not add
+  jank to the WM-driven resize; it never tweens the window size itself.
 - Glyph modules `g` (771-835): Segoe Fluent Icons on Windows, bundled `assets/fluent-icons.ttf` elsewhere.
 - `flat_icon` (853), `glyph_job` (866), `icon_label` (926): toolbar/sidebar glyph buttons.
+- `git_badge` / `paint_git_badge` (`ui/widgets.rs`): rounded status letter drawn next to a name in
+  Details and Grid views — `M` amber, `?` green, `!` dimmed. `GitInfo::folder_badges()` aggregates
+  descendant states once per snapshot (priority modified > untracked > ignored), so folder rows
+  bubble up changes without per-row scans.
 - `paint_icon` (1001) → `ImageCache::get`, `fit_rect` (1018) letterboxes; `paint_fallback` (983) draws an
   emoji/shape when the shell fails.
 - `display_name` (1023) strips the extension for display when `show_ext == false` (byte slicing).

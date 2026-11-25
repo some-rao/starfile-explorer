@@ -9,18 +9,9 @@ use std::time::{Duration, Instant};
 use notify::{RecursiveMode, Watcher};
 
 use crate::fsutil::{self, Entry, LoadMsg, SearchHandle, SearchMsg, SortKey};
-use crate::query::{Query, SearchScope};
+use crate::models::query::{Query, SearchScope};
 
-/// Explorer'daki "Bu bilgisayar" sanal konumu (Shell ayrıştırma adı; ikonu da bununla alınır)
-pub const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
-
-/// Windows 11 "Galeri" sanal konumu; ikonu kabuktan gelir, içerik `Pictures` ağacından taranır.
-pub const GALLERY: &str = "::{24AD3AD4-A569-4530-98E1-AB02F9417AA8}";
-
-/// Klasör olmayan konumlar: Giriş (boş yol), Bu bilgisayar ve Galeri
-pub fn is_virtual(p: &Path) -> bool {
-    p.as_os_str().is_empty() || p.as_os_str() == THIS_PC || p.as_os_str() == GALLERY
-}
+pub use crate::models::location::{is_virtual, normalize, GALLERY, THIS_PC};
 
 /// Galeri grup başlığı: "October 2026" (tarihi olmayanlar en sonda).
 fn gallery_month(t: Option<std::time::SystemTime>) -> String {
@@ -89,37 +80,6 @@ pub struct Tab {
     pub cursor_path: Option<PathBuf>,
 }
 
-/// Sondaki "/" işaretlerini kırp, "~" ile başlayan yolu ev klasörüne çevir.
-#[cfg(not(windows))]
-pub fn normalize(p: &Path) -> PathBuf {
-    let s = p.to_string_lossy();
-    if let Some(rest) = s.strip_prefix('~') {
-        if rest.is_empty() || rest.starts_with('/') {
-            if let Some(home) = dirs::home_dir() {
-                return normalize(&home.join(rest.trim_start_matches('/')));
-            }
-        }
-    }
-    let t = s.trim_end_matches('/');
-    PathBuf::from(if t.is_empty() && s.starts_with('/') {
-        "/"
-    } else {
-        t
-    })
-}
-
-/// "C:" → "C:\", eğik çizgileri düzelt, sondaki ayırıcıyı kırp.
-#[cfg(windows)]
-pub fn normalize(p: &Path) -> PathBuf {
-    let mut s = p.to_string_lossy().replace('/', "\\");
-    if s.len() == 2 && s.ends_with(':') {
-        s.push('\\');
-    }
-    while s.len() > 3 && s.ends_with('\\') {
-        s.pop();
-    }
-    PathBuf::from(s)
-}
 
 impl Tab {
     pub fn new(path: PathBuf, ctx: &egui::Context) -> Tab {
