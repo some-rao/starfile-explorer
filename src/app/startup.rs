@@ -8,11 +8,12 @@ pub(crate) fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Son denetimden bu yana bir saat geçtiyse yeni sürümü denetler: açılıştan biraz sonra,
-/// saatte bir ve dönen kanala sinyal gelince, yani pencere yeniden açılınca. Pencere gizliyken
-/// de çalışır: yeni sürüm kurulunca gizli süreç onu arka planda başlatıp çıkar. `enabled` yoksa denetlemez.
+/// Yeni sürümü açılıştan biraz sonra, saatte bir ve dönen kanala sinyal gelince
+/// (pencere yeniden açılınca) denetler. Açılış ve yeniden açılış damgayı yok sayar,
+/// böylece bir saatlik bekleme yeni sürümü geciktirmez. `auto_update` kapalıysa
+/// yalnızca bildirir, kurmaz. `None` ise (başka bir süreç zaten bakıyorsa) denetlemez.
 pub(crate) fn spawn_update_checker(
-    enabled: Option<Arc<AtomicBool>>,
+    auto_update: Option<Arc<AtomicBool>>,
     last_check: Arc<AtomicU64>,
     ctx: egui::Context,
 ) -> (
@@ -21,7 +22,7 @@ pub(crate) fn spawn_update_checker(
 ) {
     let (tx, rx) = std::sync::mpsc::channel();
     let (wake_tx, wake_rx) = std::sync::mpsc::channel::<()>();
-    let Some(enabled) = enabled.filter(|_| crate::update::enabled()) else {
+    let Some(auto_update) = auto_update.filter(|_| crate::update::enabled()) else {
         return (rx, wake_tx);
     };
     std::thread::spawn(move || {
@@ -29,14 +30,23 @@ pub(crate) fn spawn_update_checker(
         // Açılışla yarışmasın
         std::thread::sleep(Duration::from_secs(15));
         let mut told = None;
+        // İlk tur açılış denetimidir: kayıtlı damga bir saat önce olsa bile bak.
+        let mut force = true;
+        // Ağ hatasında bir saat beklemek yerine beş dakika sonra yeniden dene.
+        const RETRY_AFTER_FAILURE: u64 = 300;
+        let mut retry_at = 0u64;
         loop {
             let now = unix_now();
             let last = last_check.load(Relaxed);
-            // Saat geri alındıysa da denetle
-            let due = now < last || now - last >= UPDATE_INTERVAL;
-            if enabled.load(Relaxed) && due {
-                last_check.store(now, Relaxed);
-                match crate::update::check() {
+            let due = force
+                || if retry_at > 0 {
+                    now >= retry_at
+                } else {
+                    // Saat geri alındıysa da denetle
+                    now < last || now - last >= UPDATE_INTERVAL
+                };
+            if due {
+                match crate::update::check(auto_update.load(Relaxed)) {
                     Ok(Some(crate::update::Found::Installed(v))) => {
                         if !fsutil::jobs_running() && win::take_parked() {
                             crate::update::launch_hidden();
@@ -47,30 +57,44 @@ pub(crate) fn spawn_update_checker(
                         return;
                     }
                     Ok(Some(crate::update::Found::Available(v, url))) => {
+                        last_check.store(now, Relaxed);
+                        retry_at = 0;
                         if told.as_ref() != Some(&v) {
                             told = Some(v.clone());
                             let _ = tx.send(crate::update::Found::Available(v, url));
                             ctx.request_repaint();
                         }
                     }
-                    Ok(None) => {}
-                    Err(e) => eprintln!("güncelleme denetlenemedi: {e}"),
+                    Ok(None) => {
+                        last_check.store(now, Relaxed);
+                        retry_at = 0;
+                    }
+                    Err(e) => {
+                        crate::log_warn!("update: check failed: {e}");
+                        retry_at = now + RETRY_AFTER_FAILURE;
+                    }
                 }
             }
-            // Bütün kopyalar aynı dakikada sormasın diye 10 dakikaya kadar rastgele kaydır
-            use std::hash::BuildHasher;
-            let jitter = std::collections::hash_map::RandomState::new().hash_one(now) % 600;
-            let next = if enabled.load(Relaxed) {
+            let wait = if retry_at > 0 {
+                retry_at.saturating_sub(unix_now())
+            } else {
                 (last_check.load(Relaxed) + UPDATE_INTERVAL)
                     .saturating_sub(unix_now())
                     .min(UPDATE_INTERVAL)
-            } else {
-                UPDATE_INTERVAL
             };
-            if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) =
-                wake_rx.recv_timeout(Duration::from_secs(next + jitter))
-            {
-                return;
+            // Bütün kopyalar aynı dakikada sormasın diye 10 dakikaya kadar rastgele kaydır.
+            // Hata sonrası kısa tekrar denemeyi geciktirme.
+            use std::hash::BuildHasher;
+            let jitter = if retry_at > 0 {
+                0
+            } else {
+                std::collections::hash_map::RandomState::new().hash_one(now) % 600
+            };
+            match wake_rx.recv_timeout(Duration::from_secs(wait + jitter)) {
+                // Pencere yeniden açıldı: damgayı beklemeden denetle.
+                Ok(()) => force = true,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => force = false,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
     });

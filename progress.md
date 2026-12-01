@@ -4,6 +4,28 @@ Living task board. Update it after every task: mark what actually landed, note
 verification commands and their result, and move unfinished work to "Next".
 Architectural choices go to [`decision.md`](decision.md).
 
+## Update notice + SmartScreen follow-up (2026-12-01)
+
+- [x] Launch and window-reopen checks bypass the persisted hourly stamp, so a
+      release published just after a check is seen on the next open.
+- [x] The checker reports versions even when auto-update is off; enabling the
+      option wakes the checker. Failed requests retry after 5 minutes.
+- [x] `Found::Available` is a persistent overlay card with **Download** /
+      **Later**, so a hidden-window check no longer expires unseen.
+- [x] CI can sign the app, portable exe and installer from
+      `WINDOWS_CERT_PFX_BASE64` + `WINDOWS_CERT_PASSWORD`; README/CONTRIBUTING
+      document the unsigned SmartScreen path.
+- [x] Added the three i18n keys to all eight tables and updated the update-flow
+      docs.
+- [ ] SmartScreen itself requires a trusted code-signing certificate and
+      reputation; it cannot be removed from the code.
+
+| Command | Result |
+|---|---|
+| `cargo check --offline` (Linux) | pass — only the 8 pre-existing `system.rs` warnings |
+| `cargo test --offline` (Linux) | pass — 66 lib tests, 1 ignored |
+| Windows toolchain `cargo check --offline` | pass |
+
 ## Release — v0.8.1 (2026-12-01)
 
 - [x] Bumped the crate to `0.8.1` (`Cargo.toml`, `Cargo.lock`).

@@ -37,6 +37,12 @@ Get binaries from the [latest GitHub release](https://github.com/some-rao/starfi
 
 **Windows:** download and run `StarFile-Setup.exe`, or run the portable `StarFile.exe` from the [latest release](https://github.com/some-rao/starfile-explorer/releases/latest).
 
+> **SmartScreen:** the build is not code-signed yet, so Windows may show
+> "Windows protected your PC" the first time. Choose **More info → Run anyway**
+> (or open the file's Properties and tick **Unblock**). The warning goes away
+> once releases are signed with a trusted certificate; see
+> [`CONTRIBUTING.md`](CONTRIBUTING.md#code-signing-and-smartscreen).
+
 **Linux:**
 
 ```bash

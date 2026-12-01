@@ -4,6 +4,50 @@ Short architectural decisions that are easy to lose in chat. Keep the newest
 entry at the top; once a decision is superseded, mark it as such rather than
 rewriting history.
 
+## 2026-12-01 — Make update notices visible and support release signing
+
+### Context
+
+Installing the 0.8.1 release showed the SmartScreen "Windows protected your PC"
+dialog, and the installed 0.8.0 build never announced 0.8.1.
+
+SmartScreen is code-signing reputation, not something Rust can change. The
+checker also had three real gaps:
+
+- the persisted `last_update_check` also gated the launch check and the
+  reopen wake, so a check made shortly before the release blocked the next one
+  for an hour;
+- with auto-update off the checker did not run at all;
+- `Found::Available` was a 4-second toast, so a check that finished while the
+  window was parked could expire before the user reopened it.
+
+### Decision
+
+- Launch and window-reopen checks bypass the hourly stamp; only the hourly
+  loop uses `last_update_check`.
+- The checker always runs in the resident process; `check(install_now)` decides
+  whether to swap the exe. Turning auto-update on wakes the checker.
+- A failed request retries after 5 minutes instead of consuming the hourly slot.
+- `Found::Available` fills `App.update_available` and renders a persistent
+  card (version + Download/Later) in the overlay area, not a toast.
+- CI signs `starfile.exe`, the portable `StarFile.exe` and the installer when
+  `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD` secrets exist. Without a
+  certificate the build stays unsigned and README documents the bypass.
+
+### Consequences
+
+- Update notices survive the window being hidden and appear even when
+  auto-install is off.
+- SmartScreen can only disappear with a trusted OV/EV certificate plus
+  reputation; no code change can remove it.
+- Three i18n keys were added to all eight tables: `Yeni sürüm hazır: {}`,
+  `İndir`, `Daha sonra`.
+
+### Verification
+
+- `cargo check` (Linux), `cargo test` (66 pass, 1 ignored) and the Windows
+  toolchain `cargo check` all pass.
+
 ## 2026-12-01 (follow-up) — v0.8.1 tag and main
 
 The user approved publishing, which supersedes the "do not move the tag"

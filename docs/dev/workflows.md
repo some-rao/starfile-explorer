@@ -431,12 +431,15 @@ autosave every 3 s, on park, on bookmark change and on exit.
 
 ## 17. Self-update
 
-1. **Check** (`A:102-149`): 15 s after start, then hourly (±10 min jitter), also when woken by window reopen.
-   Persisted `last_update_check` prevents hammering; a clock going backwards triggers a check.
-   `update::enabled()` is false for Flatpak (`FLATPAK_ID`), Scoop installs, and debug builds under `target/`.
+1. **Check** (`A:99-190`): 15 s after start, then hourly (±10 min jitter), and immediately whenever the
+   window is reopened (the wake signal bypasses the stamp). A launch check ignores the persisted
+   `last_update_check`; a clock going backwards also triggers a check, and a failed request retries after
+   5 minutes instead of burning the hourly slot. `update::enabled()` is false for Flatpak
+   (`FLATPAK_ID`), Scoop installs, and debug builds under `target/`.
 2. **Manifest** (`U:11-36`): `…/releases/latest/download/latest.json`
    `{version, page, windows:{url, sha256}}`; version compare is numeric-only (`U:38-45`).
-3. **Install** (`U:172-209`), only on Windows and only if enabled:
+3. **Install** (`U:172-209`), only on Windows, only if the user left auto-update on
+   (`check(install_now)`); with it off the checker still reports the new version:
    download to `<exe>.new` (≤256 MiB) → SHA-256 while streaming → `sync_all` → compare (case-insensitive) →
    `rename(exe → exe.old)` → `rename(new → exe)` (restore `.old` on failure) → write `.pending = "0"`.
    `PermissionDenied` (Program Files) degrades to "update available".
@@ -445,7 +448,9 @@ autosave every 3 s, on park, on bookmark change and on exit.
    build relaunched.
 5. **Apply**: with the window parked and no jobs running, the checker spawns `--after-update` and exits; the
    new process waits up to 5 s for the old pipe to disappear and starts hidden (`A:119-127`, `main.rs:31-39`).
-   Otherwise a toast asks the user to close the window.
+   Otherwise an "update installed" toast asks the user to close the window. When auto-update is off (or
+   install is not possible), the version and release page go into a persistent card in the overlay area,
+   so a check that completes while the window is hidden is still visible on reopen.
 6. **Cleanup**: `confirm_started` removes `.pending`; `remove_old` deletes `.old`/`.bad` when no `.pending`.
 
 ---

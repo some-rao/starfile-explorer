@@ -569,6 +569,10 @@ impl App {
             Action::ToggleAutoUpdate => {
                 let on = !self.auto_update.load(Relaxed);
                 self.auto_update.store(on, Relaxed);
+                // Açılınca beklemeden denetle/kur; kullanıcı bir saat beklemesin.
+                if on {
+                    let _ = self.update_wake.send(());
+                }
             }
             Action::SetTheme(v) => {
                 if self.theme != v {

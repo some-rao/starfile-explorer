@@ -80,8 +80,9 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
-/// Son sürümü denetler, Windows'ta kurar. Yeni sürüm yoksa `None`.
-pub fn check() -> Result<Option<Found>, String> {
+/// Son sürümü denetler; `install_now` ise Windows'ta yeni sürümü de kurar.
+/// Yeni sürüm yoksa `None`.
+pub fn check(install_now: bool) -> Result<Option<Found>, String> {
     let ua = format!("StarFile/{}", env!("CARGO_PKG_VERSION"));
     let mut body = Vec::new();
     agent()
@@ -98,7 +99,8 @@ pub fn check() -> Result<Option<Found>, String> {
         return Ok(None);
     }
     let available = Ok(Some(Found::Available(m.version.clone(), m.page.clone())));
-    if !cfg!(windows) {
+    // Otomatik kurulum kapalıysa yalnızca bildir; indirme/kurma kullanıcıya kalsın.
+    if !install_now || !cfg!(windows) {
         return available;
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;

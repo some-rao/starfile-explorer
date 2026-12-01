@@ -140,6 +140,9 @@ pub struct App {
     update_rx: std::sync::mpsc::Receiver<crate::update::Found>,
     /// Güncelleme denetleyicisini uyandırır
     update_wake: std::sync::mpsc::Sender<()>,
+    /// Yeni sürüm hazır ama kurulmadı: (sürüm, sürüm sayfası). Kalıcı kart
+    /// olarak gösterilir; pencere gizliyken gelen bildirim kaybolmasın.
+    update_available: Option<(String, String)>,
     last_update_check: Arc<AtomicU64>,
     /// Yeni sürüm kuruldu: pencere kapanınca gizlenmek yerine yeni sürüm başlatılır
     update_installed: bool,

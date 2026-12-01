@@ -23,6 +23,11 @@ jobs:
             bin: starfile
             asset: starfile-linux-x86_64
     runs-on: ${{ matrix.os }}
+    env:
+      # Optional Authenticode certificate. Without these secrets the build is
+      # unsigned and Windows SmartScreen shows "Windows protected your PC".
+      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -31,6 +36,23 @@ jobs:
       - name: Rename binary
         shell: bash
         run: cp "target/release/${{ matrix.bin }}" "${{ matrix.asset }}"
+      - name: Sign app binary
+        if: runner.os == 'Windows' && env.WINDOWS_CERT_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "starfile-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          foreach ($f in @("target\release\starfile.exe", "StarFile.exe")) {
+            if (Test-Path $f) {
+              & $signtool.FullName sign /fd sha256 /td sha256 /tr http://timestamp.digicert.com `
+                /f $pfx /p $env:WINDOWS_CERT_PASSWORD $f
+              if ($LASTEXITCODE -ne 0) { throw "Signing failed for $f" }
+            }
+          }
+          Remove-Item $pfx -Force
       - name: Build installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -40,6 +62,25 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "packaging\windows\starfile.iss"
           # Publish one stable installer name (avoid duplicate versioned+unversioned assets)
           Copy-Item "dist\StarFile-Setup-$ver.exe" "StarFile-Setup.exe" -Force
+      - name: Sign installer
+        if: runner.os == 'Windows' && env.WINDOWS_CERT_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "starfile-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          $files = @(Get-ChildItem "dist\StarFile-Setup-*.exe" | ForEach-Object FullName)
+          if (Test-Path "StarFile-Setup.exe") { $files += (Resolve-Path "StarFile-Setup.exe").Path }
+          foreach ($f in $files) {
+            & $signtool.FullName sign /fd sha256 /td sha256 /tr http://timestamp.digicert.com `
+              /f $pfx /p $env:WINDOWS_CERT_PASSWORD $f
+            if ($LASTEXITCODE -ne 0) { throw "Signing failed for $f" }
+            & $signtool.FullName verify /pa $f
+            if ($LASTEXITCODE -ne 0) { throw "Signature verification failed for $f" }
+          }
+          Remove-Item $pfx -Force
       - name: Package tar.gz
         if: runner.os == 'Linux'
         run: |

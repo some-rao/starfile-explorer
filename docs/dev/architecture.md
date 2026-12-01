@@ -66,7 +66,8 @@ starfile.exe [path]
 - **Linux** has no resident mode: `win_unix::serve` returns `false` (`win_unix.rs:278-280`), so every launch
   is a new process.
 - The **update checker** runs in the resident process only on Windows (`app.rs:1085-1087`), so exactly one
-  process polls/downloads.
+  process polls/downloads. It checks on launch and on reopen regardless of the persisted hourly stamp,
+  reports a version even when auto-install is off, and retries a failed request after 5 minutes.
 
 ---
 

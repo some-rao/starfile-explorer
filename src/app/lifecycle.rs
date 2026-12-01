@@ -102,6 +102,7 @@ impl App {
             auto_update,
             update_rx,
             update_wake,
+            update_available: None,
             last_update_check,
             update_installed: false,
             start_hidden: hidden,
@@ -175,6 +176,7 @@ impl App {
             match found {
                 crate::update::Found::Installed(v) => {
                     self.update_installed = true;
+                    self.update_available = None;
                     self.toast(
                         crate::i18n::tf(
                             "StarFile Explorer {} yüklendi. Pencereyi kapatınca yeni sürüme geçilir.",
@@ -184,10 +186,10 @@ impl App {
                     );
                 }
                 crate::update::Found::Available(v, url) => {
-                    self.toast(
-                        crate::i18n::tf("Yeni sürüm var: {}. İndirmek için: {}", &[&v, &url]),
-                        false,
-                    );
+                    // Kısa ömürlü bildirim yerine kalıcı kart: pencere gizliyken
+                    // gelen bildirim 4 saniyede kaybolmasın.
+                    crate::log_info!("update: {v} available at {url}");
+                    self.update_available = Some((v, url));
                 }
             }
         }

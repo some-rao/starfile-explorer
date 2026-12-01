@@ -10,10 +10,14 @@ impl App {
         if !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        if self.jobs.is_empty() && self.toasts.is_empty() {
+        if self.update_available.is_none() && self.jobs.is_empty() && self.toasts.is_empty() {
             return;
         }
         let accent = self.accent;
+        // Karta tıklama sonucunu döngüden sonra uygula: `self` burada ödünç alınıyor.
+        let update = self.update_available.clone();
+        let mut open_update = false;
+        let mut dismiss_update = false;
         egui::Area::new(egui::Id::new("overlays"))
             .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -40.0))
             .order(egui::Order::Foreground)
@@ -93,6 +97,34 @@ impl App {
                         });
                     ui.add_space(6.0);
                 }
+                if let Some((version, _)) = &update {
+                    egui::Frame::popup(ui.style())
+                        .inner_margin(12)
+                        .show(ui, |ui| {
+                            ui.set_width(360.0);
+                            ui.horizontal(|ui| {
+                                // Nokta normal arayüz fontuyla; ikon fontunda böyle bir glif yok.
+                                ui.label(RichText::new("●").color(accent).small());
+                                ui.label(
+                                    RichText::new(crate::i18n::tf(
+                                        "Yeni sürüm hazır: {}",
+                                        &[version],
+                                    ))
+                                    .strong(),
+                                );
+                            });
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                if ui.button(crate::i18n::t("İndir")).clicked() {
+                                    open_update = true;
+                                }
+                                if ui.button(crate::i18n::t("Daha sonra")).clicked() {
+                                    dismiss_update = true;
+                                }
+                            });
+                        });
+                    ui.add_space(6.0);
+                }
                 for (msg, _, err) in &self.toasts {
                     egui::Frame::popup(ui.style())
                         .inner_margin(10)
@@ -111,6 +143,14 @@ impl App {
                     ui.add_space(6.0);
                 }
             });
+        if open_update {
+            if let Some((_, url)) = &update {
+                let _ = open::that_detached(url);
+            }
+            self.update_available = None;
+        } else if dismiss_update {
+            self.update_available = None;
+        }
     }
 
     pub(crate) fn drag_overlay(&mut self, ctx: &egui::Context) {
