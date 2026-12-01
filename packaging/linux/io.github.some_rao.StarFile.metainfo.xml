@@ -41,6 +41,28 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="0.8.1" date="2026-12-01">
+      <description>
+        <p>Folders and files are grouped, and the window no longer flashes a native title bar.</p>
+        <ul>
+          <li>Folders come before files in every sort, and a mixed folder shows Folders and Files sections. Group by switches between smart, date and no grouping for each folder.</li>
+          <li>Details columns for date, type and size can be chosen for all folders or only for the current one.</li>
+          <li>Navigating between folders no longer flashes a classic Windows title bar and buttons.</li>
+          <li>Sizes read like 12.7 MB, tracked files show colored Git dots, and empty folders say so.</li>
+          <li>A rotating log file helps diagnose problems.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.8.0" date="2026-11-02">
+      <description>
+        <p>Swift Explorer is now StarFile Explorer.</p>
+        <ul>
+          <li>New name, blue folder icon and application ID.</li>
+          <li>Command palette, split view, batch rename and zip archives.</li>
+          <li>More color themes and SHA-256 checked updates.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-10-19">
       <description>
         <p>The app can be the default file manager, and search works on This PC.</p>

@@ -1,7 +1,7 @@
 ﻿; StarFile Explorer — kullanici başına kurulum (yonetici izni istemez).
 ;
 ; Derleme (Inno Setup 6):
-;   ISCC.exe /DAppVersion=0.8.0 packaging\windows\starfile.iss
+;   ISCC.exe /DAppVersion=0.8.1 packaging\windows\starfile.iss
 ;
 ; Cikti: dist\StarFile-Setup-<surum>.exe
 ;
@@ -15,7 +15,7 @@
 #define AppUserModelID "io.github.some_rao.StarFile"
 
 #ifndef AppVersion
-  #define AppVersion "0.8.0"
+  #define AppVersion "0.8.1"
 #endif
 
 ; Yerel test için: ISCC /DSourceExe=..\..\target\debug\starfile.exe

@@ -58,9 +58,9 @@ cargo clippy --all-targets
 
 ```powershell
 # Install Inno Setup 6 first
-ISCC.exe /DAppVersion=0.8.0 packaging\windows/starfile.iss
+ISCC.exe /DAppVersion=0.8.1 packaging\windows/starfile.iss
 
-# Output: dist/StarFile-Setup-0.8.0.exe
+# Output: dist/StarFile-Setup-0.8.1.exe
 ```
 
 ## Code Style

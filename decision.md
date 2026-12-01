@@ -4,6 +4,38 @@ Short architectural decisions that are easy to lose in chat. Keep the newest
 entry at the top; once a decision is superseded, mark it as such rather than
 rewriting history.
 
+## 2026-12-01 — Release v0.8.1
+
+### Context
+
+The caption-flash fix and smart grouping are user-visible changes, so the
+`refactor/app-restructure` branch is published as 0.8.1 instead of being folded
+into 0.8.0.
+
+### Decision
+
+- Bump the crate to `0.8.1` in `Cargo.toml`/`Cargo.lock`. The version shown in
+  the shortcuts dialog, logs, HTTP user agent and update check comes from
+  `CARGO_PKG_VERSION`, so no source changes are needed.
+- Keep the Windows installer default in sync (`starfile.iss`
+  `#define AppVersion "0.8.1"`). The release workflow overrides it from the
+  tag, but a local ISCC build must produce `StarFile-Setup-0.8.1.exe`.
+- Add the AppStream release entries (0.8.0 was missing) because the version
+  lives in three places: `Cargo.toml`, the git tag and the metainfo file.
+- Do **not** move the existing `v0.8.1` tag: it points at `0020cbe`, which is
+  older than `v0.8.0` and has no GitHub release. Retagging changes what the
+  release workflow builds, so it stays a separate, explicit step.
+
+### Consequences
+
+- No runtime behaviour changes; `cargo check` still passes.
+- Until the tag is moved (or a fresh tag is cut from `main`), there is no
+  GitHub release for 0.8.1 and the in-app updater still points at 0.8.0.
+
+### Verification
+
+- `cargo check --offline` (Linux): pass.
+
 ## 2026-12-01 — Suppress the native caption flash and group folders smartly
 
 ### Context

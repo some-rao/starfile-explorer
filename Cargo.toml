@@ -1,6 +1,6 @@
 [package]
 name = "starfile"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 description = "A file manager for Windows and Linux that looks and works like the Windows 11 File Explorer"
 license = "MIT"

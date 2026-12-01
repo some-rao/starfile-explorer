@@ -4,6 +4,22 @@ Living task board. Update it after every task: mark what actually landed, note
 verification commands and their result, and move unfinished work to "Next".
 Architectural choices go to [`decision.md`](decision.md).
 
+## Release — v0.8.1 (2026-12-01)
+
+- [x] Bumped the crate to `0.8.1` (`Cargo.toml`, `Cargo.lock`).
+- [x] Installer default and build examples use `0.8.1`
+      (`packaging/windows/starfile.iss`, `CONTRIBUTING.md`, `README.tr.md`).
+- [x] Added the `0.8.1` changelog section and AppStream releases for `0.8.0`
+      (was missing) and `0.8.1`.
+- [x] Updated the crate version in `docs/dev/architecture.md`.
+- [ ] Tag/release: the existing `v0.8.1` tag still points at `0020cbe`, before
+      `v0.8.0`, and has no GitHub release. Moving it must be a deliberate step
+      once the code is on `main` (or tagged from this branch).
+
+| Command | Result |
+|---|---|
+| `cargo check --offline` (Linux) | pass |
+
 ## Current task — caption flash and smart grouping (2026-12-01)
 
 - [x] Native caption flash: `WM_NCCALCSIZE` returns 0 for `wParam == FALSE` as
