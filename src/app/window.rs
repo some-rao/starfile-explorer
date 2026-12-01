@@ -167,8 +167,16 @@ impl eframe::App for App {
         let (sort, asc, hidden) = (self.sort, self.asc, self.show_hidden);
         for t in self.tabs.iter_mut().chain(self.pane2.iter_mut()) {
             if t.view_dirty {
-                let grouped = self.grouped.contains(&t.path);
-                t.rebuild_view(sort, asc, hidden, grouped);
+                // Alanları doğrudan oku: `t` `self.tabs`/`self.pane2` üzerinden
+                // ödünç alınmışken `self`in tamamını ödünç alan bir metot çağrılamaz.
+                let group = if self.grouped.contains(&t.path) {
+                    GroupMode::Date
+                } else if self.ungrouped.contains(&t.path) {
+                    GroupMode::None
+                } else {
+                    GroupMode::Smart
+                };
+                t.rebuild_view(sort, asc, hidden, group);
             }
         }
         // Klasör değiştiyse o klasörün kendi görünümünü uygula (sekme, gezinti,
@@ -442,6 +450,7 @@ impl eframe::App for App {
             }
         );
         if title != self.last_title {
+            crate::log_debug!("window: title -> {title:?}");
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.last_title = title;
         }

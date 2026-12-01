@@ -111,7 +111,11 @@ pub fn prefetch_startup(start: Option<PathBuf>) {
         fsutil::prefetch(d.clone());
     }
     let mut level = cfg.view_level.min(VIEW_LEVELS.len() - 1);
-    let mut grouped = dir.as_ref().is_some_and(|d| cfg.grouped.contains(d));
+    let group = match &dir {
+        Some(d) if cfg.grouped.contains(d) => GroupMode::Date,
+        Some(d) if cfg.ungrouped.contains(d) => GroupMode::None,
+        _ => GroupMode::Smart,
+    };
     let (mut sort, mut asc, mut show_hidden) = (cfg.sort, cfg.asc, cfg.show_hidden);
     // Klasörün kendi görünümü varsa ilk kare de onu kullanır (App::sync_folder_view
     // ile aynı kurallar); yoksa ilk karede yanlış düzen parlaması olurdu.
@@ -133,9 +137,6 @@ pub fn prefetch_startup(start: Option<PathBuf>) {
             if let Some(v) = fv.show_hidden {
                 show_hidden = v;
             }
-            if let Some(v) = fv.grouped {
-                grouped = v;
-            }
         }
     }
     std::thread::spawn(move || {
@@ -156,7 +157,9 @@ pub fn prefetch_startup(start: Option<PathBuf>) {
                 .filter(|e| show_hidden || !e.hidden)
                 .collect();
             entries.sort_by(|a, b| fsutil::compare(a, b, sort, asc));
-            if grouped {
+            // Akıllı gruplamada ek sıralama gerekmez: `compare` klasörleri önce
+            // tutar. Tarih gruplaması ilk ekranla aynı sırayı üretmeli.
+            if group == GroupMode::Date {
                 let now = chrono::Local::now();
                 entries.sort_by_key(|e| fsutil::date_group(e.modified, now));
             }

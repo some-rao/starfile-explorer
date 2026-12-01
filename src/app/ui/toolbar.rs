@@ -179,20 +179,16 @@ impl App {
                     ui.separator();
                     ui.add_enabled_ui(!home, |ui| {
                         ui.menu_button(crate::i18n::t("Grupla"), |ui| {
-                            let on = self.grouped.contains(&cur);
-                            if ui.radio(on, crate::i18n::t("Değiştirme tarihi")).clicked() {
-                                if !on {
-                                    self.grouped.push(cur.clone());
+                            let mode = self.group_mode_for(&cur);
+                            for (value, label) in [
+                                (GroupMode::Smart, "Akıllı (klasörler ve dosyalar)"),
+                                (GroupMode::Date, "Değiştirme tarihi"),
+                                (GroupMode::None, "(Yok)"),
+                            ] {
+                                if ui.radio(mode == value, crate::i18n::t(label)).clicked() {
+                                    self.set_group_mode(value);
+                                    ui.close_menu();
                                 }
-                                self.remember_view();
-                                self.mark_views_dirty();
-                                ui.close_menu();
-                            }
-                            if ui.radio(!on, crate::i18n::t("(Yok)")).clicked() {
-                                self.grouped.retain(|g| g != &cur);
-                                self.remember_view();
-                                self.mark_views_dirty();
-                                ui.close_menu();
                             }
                         });
                     });

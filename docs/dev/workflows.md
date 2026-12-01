@@ -122,7 +122,8 @@ flowchart LR
    directly; `progressive = false` (watcher refresh) buffers into `pending` and `swap_in` on `Done`, so the
    old list stays visible (no flicker; `T:256-273`, `341-362`).
 4. `rebuild_view` (`T:463-516`): filter by `show_hidden` + `Pattern(filter)`, sort with
-   `fsutil::compare`, optionally group by date, then resolve `select_after_load`.
+   `fsutil::compare` (folders always first), apply the folder's `GroupMode` (smart folders/files
+   by default, date buckets when chosen), then resolve `select_after_load`.
    Sorting >4000 items uses `rayon` (`T:473-479`).
 5. Rendering: `view_level == 0` → `details_view` (`A:3446`, `egui_extras::TableBuilder`, fixed columns),
    otherwise `grid_view` (`A:3647`, manual virtualization, grouping headers inline).
@@ -172,7 +173,8 @@ flowchart TD
   depth/result cap, and counts scanned dirs in an atomic (`F:407-432`).
 - Cancellation: `SearchHandle.cancel` + dropping the receiver (`T:320-324`); each directory checks the flag.
 - Results are appended unsorted; the UI sorts them each rebuild. Date grouping is suppressed while searching
-  (`T:481`). Details view adds a "folder" column with the path relative to the tab root (`A:3590-3599`).
+  (`T:481`), but smart folders/files grouping still applies. Details view adds a "folder" column with the
+  path relative to the tab root (`A:3590-3599`).
 - Exit: Esc, the search chip, Up/Backspace; `exit_search` either clears (virtual) or reloads the
   folder (`T:326-339`).
 
@@ -416,7 +418,7 @@ already follows the list selection while it is open.
 | Change | Effect |
 |---|---|
 | Toggle hidden / extensions / view | mutate `App`, mark views dirty (hidden also relabels the group set) |
-| Sort / group | global; `Action::Sort` marks **all** tabs dirty (`A:1924-1932`) |
+| Sort / group | sort is global; grouping is per folder (`grouped`/`ungrouped` lists). `Action::Sort` marks **all** tabs dirty (`A:1924-1932`) |
 | Theme | `apply_theme(ctx, accent, theme)` immediately; persisted index (`A:2643-2647`) |
 | Language | `apply_lang`, recreate `known`, clear `type_names`, refresh drives, mark views dirty (`A:2657-2661`) |
 | Background/autostart | registry values on Windows; disabling background disables autostart (`A:2612-2627`) |

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use notify::{RecursiveMode, Watcher};
 
-use crate::fsutil::{self, Entry, LoadMsg, SearchHandle, SearchMsg, SortKey};
+use crate::fsutil::{self, Entry, GroupMode, LoadMsg, SearchHandle, SearchMsg, SortKey};
 use crate::models::query::{Query, SearchScope};
 
 pub use crate::models::location::{is_virtual, normalize, GALLERY, THIS_PC};
@@ -511,7 +511,7 @@ impl Tab {
         key: SortKey,
         asc: bool,
         show_hidden: bool,
-        group_by_date: bool,
+        group: GroupMode,
     ) {
         let query = Query::parse(&self.filter);
         let now = chrono::Local::now();
@@ -562,31 +562,66 @@ impl Tab {
                 k = end;
             }
             all.clear();
-        } else if group_by_date && self.search.is_none() {
-            // Explorer gibi: en yeni grup üstte, grup içinde seçili sıralama korunur (kararlı sıralama)
-            let now = chrono::Local::now();
-            let bucket = |i: usize| fsutil::date_group(entries[i].modified, now);
-            self.view.sort_by_key(|&i| bucket(i));
-            let mut all = std::mem::take(&mut self.view);
-            let mut k = 0;
-            while k < all.len() {
-                let b = bucket(all[k]);
-                let end = k + all[k..].iter().take_while(|&&i| bucket(i) == b).count();
-                let label = fsutil::DATE_GROUPS[b as usize].to_string();
-                let collapsed = self.collapsed_groups.contains(&label);
-                let start = self.view.len();
-                if !collapsed {
-                    self.view.extend_from_slice(&all[k..end]);
+        } else {
+            match group {
+                // Explorer gibi: en yeni grup üstte, grup içinde seçili sıralama
+                // korunur (kararlı sıralama). Aramada tarih grupları anlamsız.
+                GroupMode::Date if self.search.is_none() => {
+                    let now = chrono::Local::now();
+                    let bucket = |i: usize| fsutil::date_group(entries[i].modified, now);
+                    self.view.sort_by_key(|&i| bucket(i));
+                    let all = std::mem::take(&mut self.view);
+                    let mut k = 0;
+                    while k < all.len() {
+                        let b = bucket(all[k]);
+                        let end = k + all[k..].iter().take_while(|&&i| bucket(i) == b).count();
+                        let label = fsutil::DATE_GROUPS[b as usize].to_string();
+                        let collapsed = self.collapsed_groups.contains(&label);
+                        let start = self.view.len();
+                        if !collapsed {
+                            self.view.extend_from_slice(&all[k..end]);
+                        }
+                        self.groups.push(Group {
+                            label,
+                            start,
+                            len: self.view.len() - start,
+                            collapsed,
+                        });
+                        k = end;
+                    }
                 }
-                self.groups.push(Group {
-                    label,
-                    start,
-                    len: self.view.len() - start,
-                    collapsed,
-                });
-                k = end;
+                // Akıllı gruplama: `compare` klasörleri her zaman önce tuttuğu
+                // için liste iki bitişik bölüme ayrılır. Tek tür varsa başlık
+                // eklenmez; başlıklar yalnızca listeyi gerçekten böldüğünde
+                // görünür. Etiketler çeviri anahtarı olarak saklanır.
+                GroupMode::Smart => {
+                    if let Some(split) = self
+                        .view
+                        .iter()
+                        .position(|&i| !entries[i].is_dir)
+                        .filter(|&s| s > 0)
+                    {
+                        let all = std::mem::take(&mut self.view);
+                        for (label, a, b) in [
+                            ("Klasörler", 0, split),
+                            ("Dosyalar", split, all.len()),
+                        ] {
+                            let collapsed = self.collapsed_groups.contains(label);
+                            let start = self.view.len();
+                            if !collapsed {
+                                self.view.extend_from_slice(&all[a..b]);
+                            }
+                            self.groups.push(Group {
+                                label: label.to_string(),
+                                start,
+                                len: self.view.len() - start,
+                                collapsed,
+                            });
+                        }
+                    }
+                }
+                _ => {}
             }
-            all.clear();
         }
         self.view_dirty = false;
 

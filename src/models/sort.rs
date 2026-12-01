@@ -16,6 +16,22 @@ pub enum SortKey {
     Size,
 }
 
+/// How a folder's list is split into sections.
+///
+/// `Smart` is the default: folders get their own "Folders" section and files
+/// follow under "Files" whenever the folder contains both. A folder with only
+/// one kind stays a single plain list, so the headers never add noise.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum GroupMode {
+    /// One sorted run, no headers.
+    None,
+    /// Explorer's date buckets ("Today", "Yesterday", ...).
+    Date,
+    /// Folders first, then files, with a header per section.
+    #[default]
+    Smart,
+}
+
 /// Natural comparison so `"file2" < "file10"`. Allocation-free: creating a
 /// String on every comparison visibly stalled sorting tens of thousands of
 /// entries. UTF-8 byte order matches code point order; digits are one byte.
@@ -57,9 +73,10 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 }
 
 pub fn compare(a: &Entry, b: &Entry, key: SortKey, asc: bool) -> Ordering {
-    // Like Explorer: sorting by date mixes folders with files; other keys put
-    // folders first.
-    if key != SortKey::Modified && a.is_dir != b.is_dir {
+    // Folders always come first, whatever the sort key. Sorting by date used to
+    // mix folders into the files, which made a normal folder look scattered;
+    // `GroupMode::Smart` relies on this ordering to split the list cleanly.
+    if a.is_dir != b.is_dir {
         return b.is_dir.cmp(&a.is_dir);
     }
     let name = || natural_cmp(&a.name_lower, &b.name_lower);
@@ -119,4 +136,53 @@ pub fn date_group(t: Option<SystemTime>, now: chrono::DateTime<chrono::Local>) -
         return 6;
     }
     7
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn entry(name: &str, is_dir: bool, size: u64, ext: &str) -> Entry {
+        let modified = Some(SystemTime::now());
+        Entry {
+            name: name.to_string(),
+            name_lower: name.to_lowercase(),
+            path: PathBuf::from(name),
+            is_dir,
+            size,
+            modified,
+            created: None,
+            hidden: false,
+            ext: ext.to_string(),
+            plain_dir: is_dir,
+            time_label: String::new(),
+            empty_dir: false,
+        }
+    }
+
+    #[test]
+    fn folders_stay_first_for_every_sort_key() {
+        let folder = entry("zzz-folder", true, 0, "");
+        let file = entry("aaa-file", false, 4 * 1024 * 1024, "bin");
+        for key in [SortKey::Name, SortKey::Modified, SortKey::Type, SortKey::Size] {
+            for asc in [true, false] {
+                assert_eq!(
+                    compare(&folder, &file, key, asc),
+                    Ordering::Less,
+                    "folder must lead for {key:?} (asc={asc})"
+                );
+                assert_eq!(
+                    compare(&file, &folder, key, asc),
+                    Ordering::Greater,
+                    "file must follow for {key:?} (asc={asc})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn smart_grouping_is_the_default() {
+        assert_eq!(GroupMode::default(), GroupMode::Smart);
+    }
 }

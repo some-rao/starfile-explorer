@@ -47,8 +47,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MFS_CHECKED, MFS_DISABLED, MFT_SEPARATOR, MF_BYCOMMAND, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID,
     MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MINMAXINFO, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
     SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WH_CBT, WM_CREATE, WM_DRAWITEM,
-    WM_GETMINMAXINFO, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_MENUSELECT, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NULL, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_THEMECHANGED, WS_CHILD,
+    WM_GETMINMAXINFO, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_MENUSELECT, WM_NCACTIVATE,
+    WM_NCCALCSIZE, WM_NCHITTEST, WM_NCPAINT, WM_NULL, WM_SETTINGCHANGE, WM_SHOWWINDOW,
+    WM_THEMECHANGED, WS_CHILD,
 };
 
 pub use crate::images::{ImageCache, Img};
@@ -411,11 +412,14 @@ unsafe extern "system" fn subclass_proc(
                 }
             }
         }
-        if msg == WM_NCCALCSIZE && wp.0 != 0 {
+        if msg == WM_NCCALCSIZE {
             // Kendi başlık çubuğumuzu çiziyoruz; DWM'nin sistem başlığını (ve
             // ikinci bir düğme takımını) çizmemesi için istemci alanı pencerenin
-            // tamamını kaplar.
-            if IsZoomed(hwnd).as_bool() {
+            // tamamını kaplar. `wParam == FALSE` durumunda da 0 dönmek şart:
+            // varsayılan işleme bırakılırsa Windows istemci alanını başlık
+            // yüksekliği kadar küçültür ve pencere başlığı bir kare görünür.
+            // Başlık metni değişince (klasör gezinmesi) tam bu yol tetikleniyordu.
+            if wp.0 != 0 && IsZoomed(hwnd).as_bool() {
                 // Büyütülmüş pencere, gölge için çalışma alanının 8 px dışına
                 // taşar. İstemci alanını çalışma alanına sabitlersek içerik
                 // (alt bilgi çubuğu dahil) görev çubuğunun tam üstünde biter.
@@ -428,6 +432,19 @@ unsafe extern "system" fn subclass_proc(
                 }
             }
             return LRESULT(0);
+        }
+        if msg == WM_NCPAINT || msg == WM_NCACTIVATE {
+            // `WS_CAPTION`/`WS_SYSMENU` stilleri yalnızca DWM'nin küçültme ve
+            // büyütme animasyonu için duruyor. USER32 yine de başlık metni
+            // değiştiğinde ya da pencere etkinleştiğinde yerel başlığı
+            // boyayabiliyor; bu, gezinmede birkaç milisaniyelik "Windows 7"
+            // şeridi olarak görünüyordu. İstemci alanı pencerenin tamamını
+            // kapladığından çizilecek bir çerçeve yok: sisteme "çizdim" de.
+            crate::log_trace!(
+                "window: suppressed native non-client paint ({})",
+                if msg == WM_NCACTIVATE { "activate" } else { "paint" }
+            );
+            return LRESULT(if msg == WM_NCACTIVATE { 1 } else { 0 });
         }
         if msg == WM_NCHITTEST {
             // İstemci alanı çerçeveye yayıldığı için varsayılan yanıt HTCAPTION olur;

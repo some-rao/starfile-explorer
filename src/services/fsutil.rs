@@ -18,7 +18,7 @@ pub use crate::models::entry::{
     attributes, icon, is_hidden_attr, is_image, kind_label, Entry, ATTR_DIR,
 };
 pub use crate::models::preview::PreviewData;
-pub use crate::models::sort::{compare, date_group, natural_cmp, SortKey, DATE_GROUPS};
+pub use crate::models::sort::{compare, date_group, natural_cmp, GroupMode, SortKey, DATE_GROUPS};
 pub use crate::utils::{format_size, format_time};
 
 

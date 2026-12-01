@@ -69,6 +69,7 @@ impl App {
             recent: cfg.recent,
             tips_dismissed: cfg.tips_dismissed,
             grouped: cfg.grouped,
+            ungrouped: cfg.ungrouped,
             remember_views: cfg.remember_views,
             folder_views: cfg.folder_views,
             columns: cfg.columns,
@@ -284,6 +285,7 @@ impl App {
             recent: self.recent.clone(),
             tips_dismissed: self.tips_dismissed,
             grouped: self.grouped.clone(),
+            ungrouped: self.ungrouped.clone(),
             remember_views: self.remember_views,
             folder_views: self.folder_views.clone(),
             columns: self.global_columns,
@@ -488,6 +490,38 @@ impl App {
         Some(p.to_string_lossy().to_lowercase())
     }
 
+    /// Bu klasörün etkin gruplama modu.
+    ///
+    /// Gruplama, eski `grouped` listesi gibi klasör başına ve `remember_views`
+    /// ayarından bağımsız tutulur: liste yoksa akıllı gruplama varsayılandır,
+    /// `ungrouped` açıkça kapatılmış klasörleri tutar.
+    pub(crate) fn group_mode_for(&self, path: &Path) -> GroupMode {
+        if self.grouped.iter().any(|g| g == path) {
+            GroupMode::Date
+        } else if self.ungrouped.iter().any(|g| g == path) {
+            GroupMode::None
+        } else {
+            GroupMode::Smart
+        }
+    }
+
+    /// Gruplama modunu bu klasör için kaydeder.
+    pub(crate) fn set_group_mode(&mut self, mode: GroupMode) {
+        let path = self.tabs[self.active].path.clone();
+        if crate::tab::is_virtual(&path) {
+            return;
+        }
+        self.grouped.retain(|g| g != &path);
+        self.ungrouped.retain(|g| g != &path);
+        match mode {
+            GroupMode::Date => self.grouped.push(path),
+            GroupMode::None => self.ungrouped.push(path),
+            GroupMode::Smart => {}
+        }
+        self.mark_views_dirty();
+        self.save_config();
+    }
+
     /// Geçerli klasörün görünümünü kaydet (yalnızca kullanıcı bir ayarı değiştirdiğinde
     /// çağrılır; böylece yalnızca gezilen her klasör için kayıt oluşmaz).
     pub(crate) fn remember_view(&mut self) {
@@ -502,7 +536,9 @@ impl App {
             view_level: Some(self.view_level),
             sort: Some(self.sort),
             asc: Some(self.asc),
-            grouped: Some(self.grouped.iter().any(|g| g == &path)),
+            // Gruplama `grouped`/`ungrouped` listelerinde tutulur; `FolderView`
+            // alanı eski config dosyalarıyla uyumluluk için okunmuyor.
+            grouped: None,
             show_hidden: Some(self.show_hidden),
             show_ext: Some(self.show_ext),
             // Sütunlar kapsamdan bağımsız olarak `set_column` ile saklanır;
@@ -606,14 +642,6 @@ impl App {
         if let Some(v) = fv.show_ext {
             self.show_ext = v;
         }
-        if let Some(v) = fv.grouped {
-            let has = self.grouped.iter().any(|g| g == &path);
-            if v && !has {
-                self.grouped.push(path);
-            } else if !v && has {
-                self.grouped.retain(|g| g != &path);
-            }
-        }
         self.mark_views_dirty();
     }
 
@@ -624,7 +652,9 @@ impl App {
             return;
         };
         self.folder_views.remove(&key);
+        // Gruplamayı da varsayılana (akıllı) döndür.
         self.grouped.retain(|g| g != &path);
+        self.ungrouped.retain(|g| g != &path);
         self.view_level = 0;
         self.sort = SortKey::Name;
         self.asc = true;

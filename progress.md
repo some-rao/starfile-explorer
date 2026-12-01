@@ -4,7 +4,36 @@ Living task board. Update it after every task: mark what actually landed, note
 verification commands and their result, and move unfinished work to "Next".
 Architectural choices go to [`decision.md`](decision.md).
 
-## Current task — Git dots, decimal sizes, selectable columns, logging (2026-12-01)
+## Current task — caption flash and smart grouping (2026-12-01)
+
+- [x] Native caption flash: `WM_NCCALCSIZE` returns 0 for `wParam == FALSE` as
+      well, and `WM_NCPAINT`/`WM_NCACTIVATE` are suppressed. Title changes during
+      folder navigation can no longer paint the classic caption/buttons.
+- [x] Folders always sort before files, for every sort key and direction.
+- [x] `GroupMode { None, Date, Smart }`; smart grouping is the default and
+      splits a mixed list into **Klasörler** / **Dosyalar** sections.
+- [x] Per-folder grouping choice via the **Grupla** menu; `Config.ungrouped`
+      records explicit "off" while `Config.grouped` keeps legacy date buckets
+      (Downloads default). Smart grouping works during search too.
+- [x] Added the three new keys to all eight i18n tables.
+- [x] Unit tests for folder-first ordering (all keys/directions) and the smart
+      default.
+- [x] Screenshot harness (Linux, mixed folder) confirms the **Folders** /
+      **Files** sections render in Details view.
+- [x] Updated `decision.md`, `docs/dev/low-level-design.md`,
+      `docs/dev/architecture.md`, `docs/dev/workflows.md`.
+- [ ] Manual Windows check: navigate from the sidebar and pane, confirm no
+      caption strip; check smart/date/none grouping and collapse.
+- [ ] `cargo clippy` unavailable in this image (component not installed).
+
+| Command | Result |
+|---|---|
+| `cargo check --offline` (Linux) | pass — only the 8 pre-existing `system.rs` dead-code warnings |
+| `cargo check --offline --features screenshot` (Linux) | pass |
+| `cargo test --offline` (Linux) | pass — 66 lib tests, 1 ignored |
+| Windows toolchain `cargo check --offline` | pass |
+
+## Completed — Git dots, decimal sizes, selectable columns, logging (2026-12-01)
 
 - [x] Git badges are colored dots (modified/added/renamed/conflict) drawn inline
       in Details and at the top-right of Grid tiles. Untracked (`?`) and ignored

@@ -42,7 +42,7 @@ Fields and values: see [`architecture.md` §9.1](architecture.md#91-config-json-
 | Group | Fields (line) | Notes |
 |---|---|---|
 | tabs/view | `tabs`, `active`, `sort`, `asc`, `show_hidden`, `show_ext`, `view_level`, `grid_cols` | view settings are **global**, not per tab |
-| places | `bookmarks` 308, `recent` 309, `grouped` 311, `known` 331, `tree_open` 333 | `grouped` = folders grouped by date (default Downloads) |
+| places | `bookmarks` 308, `recent` 309, `grouped` 311, `ungrouped` 312, `known` 331, `tree_open` 333 | `grouped` = date buckets (default Downloads), `ungrouped` = explicit off; neither = smart (folders/files sections) |
 | lifecycle | `background` 312, `resident` 314, `autostart` 315, `start_hidden` 329, `revealed` 374, `frames` 373, `hwnd` 351 | resident = this process owns the pipe server |
 | updater | `auto_update` 320, `update_rx` 321, `update_wake` 323, `last_update_check` 324, `update_installed` 326 | atomics shared with the checker thread |
 | ops | `clipboard` 336, `jobs` 337, `dir_sizes` 338, `undo` 353, `silent_jobs` 367, `renaming` 352 | `silent_jobs` keyed by `Arc::as_ptr` |
@@ -133,11 +133,13 @@ flat nav/command bars.
 - `Caption` + `caption_button` (736-769): minimize/maximize/restore/close, close is red
   `196,43,28` and pressed `148,22,16`. State changes go through `ShowWindow`
   (`platform/shell.rs::minimize_window` / `toggle_maximize`), not `WM_SYSCOMMAND`, so DWM plays the
-  same animation as Explorer. `WM_NCCALCSIZE -> 0` still hides the native caption and buttons; the
-  invisible frame flags are re-applied by `platform/system.rs::ensure_animation_frame`. DWM NC
-  rendering stays **disabled** (`DWMNCRP_DISABLED`): enabling it paints a blue native caption and
-  a second, non-functional button set into the extended frame. The style flags — not NC painting —
-  are what keep the animation. Removing the style flags makes transitions instant.
+  same animation as Explorer. `WM_NCCALCSIZE -> 0` still hides the native caption and buttons —
+  for both `wParam` values, and `WM_NCPAINT`/`WM_NCACTIVATE` are answered without delegating, so a
+  title change or activation cannot flash the classic caption. The invisible frame flags are
+  re-applied by `platform/system.rs::ensure_animation_frame`. DWM NC rendering stays **disabled**
+  (`DWMNCRP_DISABLED`): enabling it paints a blue native caption and a second, non-functional
+  button set into the extended frame. The style flags — not NC painting — are what keep the
+  animation. Removing the style flags makes transitions instant.
   On non-Windows there is no `hwnd`: the same buttons send
   `ViewportCommand::Minimized` / `ViewportCommand::Maximized` to `winit`, and the desktop's window
   manager decides whether the transition is animated. For 260 ms after the click the app keeps
@@ -290,10 +292,13 @@ Dialogs swallow all keys except the Ctrl+V edge probe (`A:1453`, `1467-1469`).
 2. `swap_in` matches by **name**; search results from multiple roots could collide.
 3. Non-progressive reload with an error keeps the old entries and sets `error`; `pending` is discarded.
 4. `refresh_at` is not cleared on navigate; an already-armed refresh can fire right after navigation.
-5. Group labels come from hardcoded Turkish `DATE_GROUPS` and double as `collapsed_groups` keys.
+5. Group labels are translation keys (`DATE_GROUPS`, `"Klasörler"`, `"Dosyalar"`) and double as
+   `collapsed_groups` keys, so collapsing survives a language change.
 6. Collapsed groups produce zero-length `Group`s; all share `start == view.len()`.
-7. Grouping is a **stable** sort by bucket after the chosen sort → chosen order is preserved inside a bucket,
-   buckets always newest→oldest.
+7. `compare` puts folders before files for **every** sort key (direction only reverses inside a
+   kind). Date grouping is a **stable** sort by bucket after the chosen sort → chosen order is
+   preserved inside a bucket, buckets always newest→oldest. Smart grouping relies on the
+   folder-first order and only emits headers when both kinds exist.
 8. `Pattern` is built from `filter` once; subsequent typing filters the existing result set.
 9. No long-path prefixing.
 
@@ -378,6 +383,8 @@ Transfer pipeline (details in [`workflows.md#10-copy--move-job`](workflows.md#10
 - `format_size` (223-236): binary (1024-based) divisors with SI-looking labels and a
   decimal point (`12.7 MB`), matching Explorer's unit names.
 - `format_time` (238-243): `%d.%m.%Y %H:%M` local.
+- `GroupMode` (`models/sort.rs`): `None`, `Date`, `Smart` (default). Smart splits a mixed folder
+  into folders/files sections; `compare` always orders folders first, so no extra pass is needed.
 - `DATE_GROUPS` (246): Turkish-only bucket names; `date_group` (249-279) maps to 8 buckets
   (today/future, yesterday, earlier this week, last week, earlier this month, last month, earlier this
   year, long ago). Buckets 4-6 are effectively unreachable for 8-13-day-old items.

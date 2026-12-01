@@ -15,7 +15,7 @@ use egui::{
 use egui_extras::{Column, TableBuilder};
 
 use crate::config::{ColumnKind, ColumnPrefs, Config, FolderView, config_path, load_config};
-use crate::fsutil::{self, Conflict, Entry, Job, JobKind, PreviewData, SortKey};
+use crate::fsutil::{self, Conflict, Entry, GroupMode, Job, JobKind, PreviewData, SortKey};
 use crate::menu::{self, Cmd, Menu, Node, Quick};
 use crate::newfile;
 use crate::query::{Query, SearchScope};
@@ -79,7 +79,10 @@ pub struct App {
     bookmarks: Vec<PathBuf>,
     recent: Vec<PathBuf>,
     tips_dismissed: bool,
+    /// Date-grouped folders (legacy list; `ungrouped` stores explicit "off").
     grouped: Vec<PathBuf>,
+    /// Folders where grouping was explicitly turned off.
+    ungrouped: Vec<PathBuf>,
     /// Her klasörün kendi görünümü (bkz. `FolderView`)
     remember_views: bool,
     folder_views: HashMap<String, FolderView>,

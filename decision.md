@@ -4,6 +4,78 @@ Short architectural decisions that are easy to lose in chat. Keep the newest
 entry at the top; once a decision is superseded, mark it as such rather than
 rewriting history.
 
+## 2026-12-01 — Suppress the native caption flash and group folders smartly
+
+### Context
+
+Two user reports came together:
+
+1. Clicking any folder (sidebar or pane) briefly showed a classic Windows-7
+   style header with the folder path and minimize/maximize/close buttons.
+2. Folders and files looked scattered, especially after sorting by date: a
+   folder could sit between two files with no visual separation.
+
+The window is deliberately borderless but keeps
+`WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX`
+so DWM can animate minimize/maximize. `WM_NCCALCSIZE -> 0` hides the visible
+caption, but the handler only ran for `wParam == TRUE`. Navigation changes the
+window title through `ViewportCommand::Title` (winit calls `SetWindowTextW`);
+USER32 then recalculates or paints non-client content, and the default handler
+was allowed to run for the unhandled cases. That is the strip the user saw.
+
+Separately, `compare` intentionally mixed folders with files for
+`SortKey::Modified` (comment: "Like Explorer"), so date sorting put folders
+between files. Grouping was only available as per-folder date buckets.
+
+### Decision
+
+- **No native non-client painting, ever.** `WM_NCCALCSIZE` now returns 0 for
+  both `wParam` values (the maximized work-area clamp still runs for `TRUE`).
+  `WM_NCPAINT` and `WM_NCACTIVATE` are acknowledged without delegating to
+  `DefSubclassProc`, so a title change or activation cannot paint the classic
+  caption/buttons into a frame region for a frame. The invisible animation
+  styles stay unchanged.
+- **Folders first for every sort key.** `compare` always orders directories
+  before files, including for `Modified`, before applying the chosen sort and
+  direction. Descending reverses items *inside* each kind, not the kind order.
+- **Smart grouping is the default.** `GroupMode { None, Date, Smart }` in
+  `models/sort.rs`; `Smart` splits the already sorted list into a "Klasörler"
+  and a "Dosyalar" section, but only when both kinds are present. A folder
+  with only files or only folders stays a plain list, so headers never add
+  noise. The group labels are Turkish keys translated at render time and double
+  as the collapse-state keys, like `DATE_GROUPS`.
+- **Per-folder mode without a schema break.** `Config.grouped` remains the
+  authoritative date-grouped list (Downloads by default). New
+  `Config.ungrouped` records folders where grouping was explicitly turned off.
+  Anything in neither list uses smart grouping. Both lists are independent of
+  `remember_views`, matching the old grouping behaviour; `FolderView.grouped`
+  is kept only so old config files still deserialize.
+- The toolbar **Grupla** submenu now offers `Akıllı (klasörler ve dosyalar)`,
+  `Değiştirme tarihi`, and `(Yok)` per folder. Selecting one writes the
+  corresponding list and rebuilds all views.
+- `prefetch_startup` mirrors the new rules (date sort only for `Date`; smart
+  needs no extra pass because `compare` already puts folders first).
+
+### Consequences
+
+- Existing configs load unchanged. A folder that was never explicitly
+  ungrouped becomes smart-grouped after the upgrade; Downloads keeps its date
+  buckets. Old `FolderView.grouped` values are no longer read.
+- Grid, details and search results share the same folder-first ordering. Smart
+  grouping also applies to search results; date buckets remain suppressed
+  while searching.
+- Three new i18n keys were added to all eight tables: the smart option and the
+  two section headers.
+
+### Verification
+
+- Unit tests: folders lead for all four sort keys in both directions; smart is
+  the default mode.
+- `cargo check`, `cargo test` (66 pass, 1 ignored), screenshot-feature check,
+  and the Windows toolchain check (which compiles the Win32 handler).
+- Manual Windows check still required for the flash: open/close folders from
+  the sidebar and pane and confirm no caption strip appears.
+
 ## 2026-12-01 — Git dots, decimal sizes, selectable columns, application log
 
 ### Context

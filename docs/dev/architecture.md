@@ -167,8 +167,10 @@ new ones if avoidable.
      The "borderless" look comes from `WM_NCCALCSIZE -> 0`, **not** from stripping the frame: the invisible
      `WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX` flags are re-asserted every
      frame (`platform/system.rs::ensure_animation_frame`), while DWM NC painting stays disabled so no native
-     caption/buttons are drawn; the style flags (not NC painting) keep minimize/maximize animation and
-     Win+arrow snapping working;
+     caption/buttons are drawn. `WM_NCCALCSIZE` returns 0 for both `wParam` values and
+     `WM_NCPAINT`/`WM_NCACTIVATE` are suppressed, so changing the title (folder navigation) or activating the
+     window cannot paint a classic caption strip. The style flags (not NC painting) keep minimize/maximize
+     animation and Win+arrow snapping working;
    - Windows: `shell::begin_startup_cloak()` installs a `WH_CBT` hook to DWM-cloak the window at creation
      (`shell.rs:191-250`), preventing a white flash before the GL surface is ready;
    - `app::prefetch_startup(start)` then `eframe::run_native`.
@@ -207,7 +209,7 @@ Order matters; it is the de-facto contract of the UI.
 | 7 | `images.poll(ctx)` — drain finished textures | 4339 |
 | 8 | `reveal_when_ready`; `update::confirm_started` once revealed | 4340-4343 |
 | 9 | ensure active lazy tab loaded; `poll_subdirs`; `Tab::poll` for every tab | 4345-4349 |
-| 10 | `rebuild_view` for every `view_dirty` tab using global sort/hidden/group | 4350-4356 |
+| 10 | `rebuild_view` for every `view_dirty` tab using global sort/hidden and that folder's group mode | 4350-4356 |
 | 11 | start inline rename for `rename_after_load` (new folder/file) | 4357-4368 |
 | 12 | update `recent` (cap 30) | 4369-4375 |
 | 13 | collect finished jobs → undo entries, toasts, repaint | 4377-4413 |
@@ -248,7 +250,7 @@ locked to the display's refresh, which gives touchpad pan a regular frame cadenc
 | Group | Fields |
 |---|---|
 | Tabs/view | `tabs: Vec<Tab>`, `active`, `sort: SortKey`, `asc`, `show_hidden`, `show_ext`, `view_level: usize`, `grid_cols` |
-| Places | `bookmarks`, `recent`, `grouped: Vec<PathBuf>` (folders grouped by date), `known` (localized known folders), `tree_open: HashSet<PathBuf>` |
+| Places | `bookmarks`, `recent`, `grouped: Vec<PathBuf>` (date buckets), `ungrouped: Vec<PathBuf>` (explicit off; neither = smart), `known` (localized known folders), `tree_open: HashSet<PathBuf>` |
 | Lifecycle | `background`, `resident`, `autostart`, `start_hidden`, `revealed`, `frames`, `hwnd` |
 | Update | `auto_update: Arc<AtomicBool>`, `update_rx`, `update_wake`, `last_update_check: Arc<AtomicU64>`, `update_installed` |
 | File ops | `clipboard: Option<(Vec<PathBuf>, bool)>` (paths, cut), `jobs: Vec<Arc<Job>>`, `silent_jobs: Vec<usize>`, `dir_sizes`, `undo: Vec<UndoOp>` |
@@ -326,6 +328,7 @@ Serialized pretty JSON, rewritten only when the string changes (`app.rs:1202-120
 | `lang` | `u8` | 0 system, otherwise `LANGS[lang-1]` |
 | `recent` | `Vec<PathBuf>` | recent folders, cap 30 |
 | `grouped` | `Vec<PathBuf>` | folders grouped by date (default: Downloads) |
+| `ungrouped` | `Vec<PathBuf>` | folders where grouping is explicitly off; anything in neither list uses smart folders/files grouping |
 | `background` | bool | keep process resident after close (Windows) |
 | `auto_update` | bool | update checker |
 | `last_update_check` | u64 | unix seconds, for the hourly schedule |
@@ -531,4 +534,5 @@ Self-update mechanics: see [`workflows.md#17-self-update`](workflows.md#17-self-
 - **No plugin system, no scripting, no search index**; recursive search walks the FS live.
 - **No disk cache** for thumbnails; icon cache is per-process, capped at 160 MiB of texture memory.
 - **No redo** in the undo stack; undo journal is in-memory only.
-- **Settings are not per-folder** except grouping; sort/view/hidden are global.
+- **Settings are not per-folder** except grouping and the optional per-folder column
+  selection; sort/view/hidden are global.

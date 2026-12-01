@@ -71,8 +71,12 @@ pub(crate) struct Config {
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) tips_dismissed: bool,
     /// Folders grouped by "Date modified" (Downloads is grouped by default in
-    /// Explorer).
+    /// Explorer). Kept as the authoritative list so older configs keep working;
+    /// everything not listed here or in `ungrouped` uses smart grouping.
     pub(crate) grouped: Vec<PathBuf>,
+    /// Folders where the user explicitly turned grouping off. Without this an
+    /// absent entry would fall back to smart grouping.
+    pub(crate) ungrouped: Vec<PathBuf>,
     /// Keep the process hidden after closing the window and reopen instantly
     /// on the next launch (Windows).
     pub(crate) background: bool,
@@ -122,6 +126,7 @@ impl Default for Config {
             recent: vec![],
             tips_dismissed: false,
             grouped: dirs::download_dir().into_iter().collect(),
+            ungrouped: vec![],
             background: true,
             auto_update: true,
             last_update_check: 0,
