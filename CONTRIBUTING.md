@@ -58,9 +58,9 @@ cargo clippy --all-targets
 
 ```powershell
 # Install Inno Setup 6 first
-ISCC.exe /DAppVersion=0.8.1 packaging\windows/starfile.iss
+ISCC.exe /DAppVersion=0.8.2 packaging\windows/starfile.iss
 
-# Output: dist/StarFile-Setup-0.8.1.exe
+# Output: dist/StarFile-Setup-0.8.2.exe
 ```
 
 ### Code signing and SmartScreen

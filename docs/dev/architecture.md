@@ -23,7 +23,7 @@ rendering, no web view, no Tauri/Electron.
 
 | Property | Value |
 |---|---|
-| Crate | `starfile` 0.8.1, edition 2024, MSRV 1.85 (`Cargo.toml:1-9`) |
+| Crate | `starfile` 0.8.2, edition 2024, MSRV 1.85 (`Cargo.toml:1-9`) |
 | UI | `eframe`/`egui`/`egui_extras` 0.31 with `persistence` |
 | Concurrency | `std::thread` + `mpsc`, `rayon` for bulk sort/search/size |
 | FS | `std::fs`, `trash` (Recycle Bin/XDG trash), `notify` (watcher) |

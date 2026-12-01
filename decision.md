@@ -4,6 +4,15 @@ Short architectural decisions that are easy to lose in chat. Keep the newest
 entry at the top; once a decision is superseded, mark it as such rather than
 rewriting history.
 
+## 2026-12-01 (follow-up 3) — v0.8.2 release
+
+The update-notice and signing support changes are published as 0.8.2. The
+version is bumped in `Cargo.toml`/`Cargo.lock`, the Windows installer default,
+the changelog and the AppStream metainfo; `main` is fast-forwarded and tag
+`v0.8.2` is pushed, which triggers the release workflow. The repository has no
+signing secrets, so this release is still unsigned and SmartScreen will warn
+until a certificate is configured.
+
 ## 2026-12-01 — Make update notices visible and support release signing
 
 ### Context

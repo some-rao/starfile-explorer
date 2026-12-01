@@ -4,6 +4,23 @@ Living task board. Update it after every task: mark what actually landed, note
 verification commands and their result, and move unfinished work to "Next".
 Architectural choices go to [`decision.md`](decision.md).
 
+## Release — v0.8.2 (2026-12-01)
+
+- [x] Committed the update-notice and SmartScreen fixes.
+- [x] Bumped the crate and Windows installer to `0.8.2`; added the `0.8.2`
+      changelog and AppStream entries and updated the build examples.
+- [x] Fast-forwarded `main` and pushed tag `v0.8.2`; the release workflow
+      publishes the installer, portable exe, Linux builds, flatpak and
+      `latest.json`.
+- Note: the signing secrets are not configured, so this build is still
+  unsigned and SmartScreen will keep warning on the installer.
+
+| Command | Result |
+|---|---|
+| `cargo check --offline` (Linux) | pass |
+| `cargo test --offline` (Linux) | pass — 66 lib tests, 1 ignored |
+| Windows toolchain `cargo check --offline` | pass |
+
 ## Update notice + SmartScreen follow-up (2026-12-01)
 
 - [x] Launch and window-reopen checks bypass the persisted hourly stamp, so a

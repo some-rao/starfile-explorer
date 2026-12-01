@@ -129,10 +129,10 @@ cargo build --release
 Kurulum dosyası için [Inno Setup 6](https://jrsoftware.org/isinfo.php) kurup şunu çalıştırın:
 
 ```powershell
-ISCC.exe /DAppVersion=0.8.1 packaging\windows\starfile.iss
+ISCC.exe /DAppVersion=0.8.2 packaging\windows\starfile.iss
 ```
 
-Çıktı `dist\StarFile-Setup-0.8.1.exe` olur. Sürüm iş akışı her etikette aynısını yapar.
+Çıktı `dist\StarFile-Setup-0.8.2.exe` olur. Sürüm iş akışı her etikette aynısını yapar.
 
 ## Ayarlar
 

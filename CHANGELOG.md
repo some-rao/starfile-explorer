@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2] - 2026-12-01
+
+### Fixed
+
+- Update checks now run on launch and whenever the window is reopened, even if
+  the persisted hourly timestamp is recent. A check made just before a release
+  no longer delays the notice by an hour.
+- New versions are reported even when automatic installation is off; enabling
+  it wakes the checker immediately. A failed request retries after five
+  minutes instead of waiting an hour.
+- The update notice is a persistent card with **Download** and **Later**
+  buttons instead of a four-second toast, so a check that finishes while the
+  window is hidden is still visible on reopen.
+
+### Changed
+
+- The release workflow can Authenticode-sign the application, the portable exe
+  and the installer when `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD`
+  are configured. Unsigned builds still trigger SmartScreen; README documents
+  the bypass.
+
+[0.8.2]: https://github.com/some-rao/starfile-explorer/releases/tag/v0.8.2
+
 ## [0.8.1] - 2026-12-01
 
 ### Added

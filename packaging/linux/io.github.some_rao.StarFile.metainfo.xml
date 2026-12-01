@@ -41,6 +41,17 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="0.8.2" date="2026-12-01">
+      <description>
+        <p>Update notices are reliable, and release builds can be signed.</p>
+        <ul>
+          <li>New versions are checked on launch and whenever the window is reopened, and reported even when automatic installation is off.</li>
+          <li>The update notice stays until dismissed, with Download and Later buttons.</li>
+          <li>A failed check retries after five minutes instead of waiting an hour.</li>
+          <li>The release workflow can sign the app and installer with an Authenticode certificate; unsigned builds still show the Windows SmartScreen prompt.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.1" date="2026-12-01">
       <description>
         <p>Folders and files are grouped, and the window no longer flashes a native title bar.</p>
