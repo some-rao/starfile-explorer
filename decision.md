@@ -4,6 +4,15 @@ Short architectural decisions that are easy to lose in chat. Keep the newest
 entry at the top; once a decision is superseded, mark it as such rather than
 rewriting history.
 
+## 2026-12-01 (follow-up) — v0.8.1 tag and main
+
+The user approved publishing, which supersedes the "do not move the tag"
+bullet in the entry below. `main` was fast-forwarded to the release commit and
+the stale `v0.8.1` tag (previously `0020cbe`, older than `v0.8.0`) was
+force-moved to it. Pushing the tag lets `.github/workflows/build.yml` produce
+the installer, portable executables, Linux builds, flatpak and `latest.json`
+for the release.
+
 ## 2026-12-01 — Release v0.8.1
 
 ### Context

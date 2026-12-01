@@ -12,9 +12,9 @@ Architectural choices go to [`decision.md`](decision.md).
 - [x] Added the `0.8.1` changelog section and AppStream releases for `0.8.0`
       (was missing) and `0.8.1`.
 - [x] Updated the crate version in `docs/dev/architecture.md`.
-- [ ] Tag/release: the existing `v0.8.1` tag still points at `0020cbe`, before
-      `v0.8.0`, and has no GitHub release. Moving it must be a deliberate step
-      once the code is on `main` (or tagged from this branch).
+- [x] `main` fast-forwarded to the release commit and the stale `v0.8.1` tag
+      (previously at `0020cbe`) force-moved to it; pushing the tag triggers the
+      release workflow.
 
 | Command | Result |
 |---|---|
