@@ -21,6 +21,7 @@ fn entry(path: &str, is_dir: bool) -> Entry {
         ext: String::new(),
         plain_dir: is_dir,
         time_label: String::new(),
+        empty_dir: false,
     }
 }
 

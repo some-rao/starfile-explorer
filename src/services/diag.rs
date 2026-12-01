@@ -35,6 +35,13 @@ pub fn log_path() -> PathBuf {
 pub fn install() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // Write to the rolling application log first (best effort) so the
+        // panic is visible alongside the events that led to it.
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_else(|| "<unknown>".into());
+        crate::log_error!("panic at {location}: {info}");
         let mut report = String::new();
         report.push_str(&format!(
             "starfile {} ({}) at {}\n",

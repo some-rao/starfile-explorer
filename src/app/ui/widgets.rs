@@ -295,6 +295,32 @@ pub(crate) fn paint_fallback(painter: &egui::Painter, rect: Rect, is_dir: bool) 
     }
 }
 
+/// Boş klasör simgesi: normal sarı klasörden ayırt edilsin diye mavi-gri.
+pub(crate) fn paint_empty_folder(painter: &egui::Painter, rect: Rect) {
+    let r = rect.shrink(rect.width() * 0.08);
+    let tab = Rect::from_min_size(
+        r.left_top() + egui::vec2(0.0, r.height() * 0.12),
+        egui::vec2(r.width() * 0.42, r.height() * 0.2),
+    );
+    painter.rect_filled(tab, 2.0, Color32::from_rgb(128, 146, 170));
+    let body = Rect::from_min_max(
+        r.left_top() + egui::vec2(0.0, r.height() * 0.24),
+        r.right_bottom() - egui::vec2(0.0, r.height() * 0.08),
+    );
+    painter.rect_filled(body, 2.5, Color32::from_rgb(163, 180, 203));
+    // İçi boş: ortada kısa bir çizgi, dolu klasörlerden ayrımı güçlendirir.
+    painter.line_segment(
+        [
+            egui::pos2(body.left() + body.width() * 0.28, body.center().y),
+            egui::pos2(body.right() - body.width() * 0.28, body.center().y),
+        ],
+        Stroke::new(
+            (rect.width() * 0.05).max(1.0),
+            Color32::from_rgb(120, 138, 162),
+        ),
+    );
+}
+
 /// Ekrana sistem ikonunu ya da (yüklenemezse) sade bir yedek simge çizer.
 pub(crate) fn paint_icon(
     ui: &mut egui::Ui,
@@ -303,12 +329,17 @@ pub(crate) fn paint_icon(
     is_dir: bool,
     ext: &str,
     plain_dir: bool,
+    empty_dir: bool,
     size: f32,
     fallback: &str,
 ) -> egui::Response {
     let px = icon_px(ui.ctx(), size);
     let key = icon_key(path, is_dir, ext, px, plain_dir);
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    if is_dir && empty_dir {
+        paint_empty_folder(ui.painter(), rect);
+        return resp;
+    }
     match images.get(&key, path, px, true) {
         Img::Ready(tex) => {
             ui.painter().image(
@@ -332,53 +363,34 @@ pub(crate) fn fit_rect(tex: Vec2, b: Rect) -> Rect {
     Rect::from_center_size(b.center(), tex * s)
 }
 
-/// Satır içi Git durum rozeti: `M` amber, `?` yeşil, `!` soluk.
+/// Satır içi Git durum noktası: değişen dosyalar için renkli bir daire.
 pub(crate) fn git_badge(ui: &mut egui::Ui, badge: crate::git::GitBadge) {
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(15.0 * text_factor(), 15.0 * text_factor()),
-        Sense::hover(),
-    );
-    paint_git_badge(
-        ui.painter(),
-        rect.min,
-        badge,
-        ui.visuals().extreme_bg_color,
-        ui.visuals().weak_text_color(),
-    );
+    let side = 12.0 * text_factor();
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+    paint_git_badge(ui.painter(), rect.center(), badge);
 }
 
-/// Simge görünümünde boyama yapıldığı için aynı rozeti doğrudan `Painter` ile çizer.
+/// Durum noktasının rengi: değişti sarı, eklendi yeşil, yeniden adlandırıldı
+/// mavi, çakışma kırmızı.
+pub(crate) fn git_badge_color(badge: crate::git::GitBadge) -> Color32 {
+    use crate::git::GitBadge;
+    match badge {
+        GitBadge::Modified => Color32::from_rgb(230, 168, 60),
+        GitBadge::Added => Color32::from_rgb(63, 185, 80),
+        GitBadge::Renamed => Color32::from_rgb(88, 166, 255),
+        GitBadge::Conflict => Color32::from_rgb(248, 81, 73),
+    }
+}
+
+/// Simge görünümünde nokta doğrudan `Painter` ile çizilir; `center` noktanın
+/// merkezidir, böylece hem liste hem kutucuk düzeninde aynı boyutta durur.
 pub(crate) fn paint_git_badge(
     painter: &egui::Painter,
-    pos: egui::Pos2,
+    center: egui::Pos2,
     badge: crate::git::GitBadge,
-    extreme: Color32,
-    weak: Color32,
 ) {
-    use crate::git::GitBadge;
-    let side = 15.0 * text_factor();
-    let (letter, bg, fg) = match badge {
-        GitBadge::Modified => (
-            "M",
-            Color32::from_rgb(146, 92, 16),
-            Color32::from_rgb(255, 210, 130),
-        ),
-        GitBadge::Untracked => (
-            "?",
-            Color32::from_rgb(26, 104, 62),
-            Color32::from_rgb(180, 255, 208),
-        ),
-        GitBadge::Ignored => ("!", extreme, weak),
-    };
-    let rect = Rect::from_min_size(pos, egui::vec2(side, side));
-    painter.rect_filled(rect, R_CTRL, bg);
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        letter,
-        ui_font(10.0 * text_factor()),
-        fg,
-    );
+    let r = 4.2 * text_factor();
+    painter.circle_filled(center, r, git_badge_color(badge));
 }
 
 pub(crate) fn display_name(e: &Entry, show_ext: bool) -> String {

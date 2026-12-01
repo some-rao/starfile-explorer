@@ -14,7 +14,7 @@ use egui::{
 };
 use egui_extras::{Column, TableBuilder};
 
-use crate::config::{config_path, load_config, Config, FolderView};
+use crate::config::{ColumnKind, ColumnPrefs, Config, FolderView, config_path, load_config};
 use crate::fsutil::{self, Conflict, Entry, Job, JobKind, PreviewData, SortKey};
 use crate::menu::{self, Cmd, Menu, Node, Quick};
 use crate::newfile;
@@ -83,6 +83,13 @@ pub struct App {
     /// Her klasörün kendi görünümü (bkz. `FolderView`)
     remember_views: bool,
     folder_views: HashMap<String, FolderView>,
+    /// Etkin Ayrıntılar sütun seçimi (Ad her zaman açık).
+    columns: ColumnPrefs,
+    /// Tüm klasörler için geçerli sütunlar; kapsam klasör başına olduğunda
+    /// klasörün kendi seçimi yoksa buna dönülür.
+    global_columns: ColumnPrefs,
+    /// 0 = sütun seçimi tüm klasörlerde geçerli, 1 = klasör başına.
+    columns_scope: u8,
     /// Görünümü en son uygulanan klasörün anahtarı; sekme/klasör değişimini yakalar
     view_key: Option<String>,
     /// Klasör -> (depo bilgisi, alınma zamanı); 5 sn TTL

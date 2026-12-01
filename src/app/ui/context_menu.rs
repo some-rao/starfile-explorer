@@ -477,6 +477,43 @@ impl App {
             show.children.push(row);
         }
         m.nodes.push(show);
+        // Sütunlar alt menüsü: Ad her zaman açık; diğerleri seçilebilir.
+        let mut cols = Node::new(crate::i18n::t("Sütunlar"));
+        cols.children.push(
+            Node::new(crate::i18n::t("Ad"))
+                .checked(true)
+                .disabled(),
+        );
+        for (kind, label, on) in [
+            (ColumnKind::Modified, "Değiştirme tarihi", self.columns.modified),
+            (ColumnKind::Kind, "Tür", self.columns.kind),
+            (ColumnKind::Size, "Boyut", self.columns.size),
+        ] {
+            let id = acts.len() as u32;
+            acts.push(Action::SetColumn(kind, !on));
+            cols.children.push(
+                Node::new(crate::i18n::t(label))
+                    .with_cmd(Cmd::App(id))
+                    .checked(on),
+            );
+        }
+        // Kapsam: genel ya da klasör başına.
+        let id = acts.len() as u32;
+        acts.push(Action::SetColumnsScope(0));
+        cols.children.push(
+            Node::new(crate::i18n::t("Tüm klasörlerde geçerli"))
+                .with_cmd(Cmd::App(id))
+                .checked(self.columns_scope == 0)
+                .sep_before(),
+        );
+        let id = acts.len() as u32;
+        acts.push(Action::SetColumnsScope(1));
+        cols.children.push(
+            Node::new(crate::i18n::t("Yalnızca bu klasörde"))
+                .with_cmd(Cmd::App(id))
+                .checked(self.columns_scope == 1),
+        );
+        m.nodes.push(cols);
         // Arka plan alt menüsü: akrilik (varsayılan) ya da seçilen resim
         let mut bg = Node::new(crate::i18n::t("Arka plan"));
         let id = acts.len() as u32;

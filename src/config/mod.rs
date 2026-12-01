@@ -2,5 +2,5 @@
 
 pub mod settings;
 
-pub(crate) use settings::{config_path, load_config, Config, FolderView};
+pub(crate) use settings::{ColumnKind, ColumnPrefs, Config, FolderView, config_path, load_config};
 pub use settings::migrate_legacy_config;

@@ -226,6 +226,14 @@ impl eframe::App for App {
                 }
             }
             let errs = j.errors.lock().unwrap().clone();
+            crate::log_info!(
+                "job: finish {:?} '{}' pairs={} errors={} cancelled={}",
+                j.kind,
+                j.label,
+                pair_count,
+                errs.len(),
+                j.cancel.load(Relaxed)
+            );
             if let Some(first) = errs.first() {
                 let more = if errs.len() > 1 {
                     crate::i18n::tf(" (+{} hata)", &[&(errs.len() - 1)])

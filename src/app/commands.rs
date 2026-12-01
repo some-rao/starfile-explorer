@@ -4,6 +4,9 @@ use crate::app::*;
 
 impl App {
     pub(crate) fn apply(&mut self, action: Action) {
+        if crate::logging::enabled(crate::logging::Level::Debug) {
+            crate::log_debug!("action: {action:?}");
+        }
         let ctx = self.ctx.clone();
         let busy_here = {
             let t = &self.tabs[self.active];
@@ -476,6 +479,8 @@ impl App {
                 self.tab().scroll_to_cursor = true;
                 self.remember_view();
             }
+            Action::SetColumn(kind, on) => self.set_column(kind, on),
+            Action::SetColumnsScope(scope) => self.set_columns_scope(scope),
             Action::ToggleHidden => {
                 self.show_hidden = !self.show_hidden;
                 self.subdirs.clear();

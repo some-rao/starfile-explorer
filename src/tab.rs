@@ -179,6 +179,11 @@ impl Tab {
 
     pub fn navigate(&mut self, path: PathBuf, push_history: bool, ctx: &egui::Context) {
         let path = normalize(&path);
+        crate::log_debug!(
+            "tab: navigate -> {:?} (push_history={push_history}, search={})",
+            path,
+            self.search.is_some()
+        );
         if push_history && path != self.path && !self.path.as_os_str().is_empty() {
             self.back.push(self.path.clone());
             self.forward.clear();
@@ -272,6 +277,11 @@ impl Tab {
         }
         self.pending.clear();
         self.load_started = Instant::now();
+        crate::log_debug!(
+            "listing: start {:?} (progressive={progressive}, gallery={})",
+            self.path,
+            self.is_gallery()
+        );
         self.loader = Some(if self.is_gallery() {
             fsutil::spawn_gallery(ctx.clone())
         } else {
@@ -306,6 +316,11 @@ impl Tab {
         if query.is_empty() {
             return;
         }
+        crate::log_info!(
+            "search: start query={:?} roots={:?}",
+            self.filter.trim(),
+            roots
+        );
         self.cancel_search();
         self.loader = None;
         self.entries.clear();
@@ -325,6 +340,7 @@ impl Tab {
 
     pub fn cancel_search(&mut self) {
         if let Some(s) = self.search.take() {
+            crate::log_debug!("search: cancel after {:?}", s.started.elapsed());
             s.handle.cancel.store(true, Relaxed);
         }
     }
@@ -408,6 +424,7 @@ impl Tab {
                         break;
                     }
                     Ok(LoadMsg::Error(e)) => {
+                        crate::log_warn!("listing: {:?} failed: {e}", self.path);
                         self.error = Some(e);
                         finished = true;
                         break;
@@ -423,6 +440,12 @@ impl Tab {
         if finished {
             self.loader = None;
             self.load_time = Some(self.load_started.elapsed());
+            crate::log_debug!(
+                "listing: {:?} finished with {} entries in {:?}",
+                self.path,
+                self.entries.len() + self.pending.len(),
+                self.load_time.unwrap_or_default()
+            );
             if !self.progressive && self.error.is_none() {
                 let new = std::mem::take(&mut self.pending);
                 self.swap_in(new);
@@ -465,6 +488,12 @@ impl Tab {
                         if !s.done {
                             s.done = true;
                             s.elapsed = s.started.elapsed();
+                            crate::log_info!(
+                                "search: '{}' done in {:?} with {} results",
+                                s.query,
+                                s.elapsed,
+                                self.entries.len()
+                            );
                         }
                         break;
                     }

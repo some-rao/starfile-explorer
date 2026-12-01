@@ -90,8 +90,9 @@ starfile.exe [path]
 | `src/system.rs` | ~200 | Windows text scale, animation setting, DPI awareness, AUMID, DWM rounded corners/immersive dark frame | always |
 | `src/wsl.rs` | ~75 | WSL distro discovery (`wsl.exe --list --quiet`, UTF-16LE fallback, 10 s cache) | Windows (stub elsewhere) |
 | `src/newfile.rs` | ~370 | "New" submenu document templates (other contributors' feature) | always |
-| `src/services/git.rs` | ~230 | Repository info: branch from `.git/HEAD`, file statuses via `git status --porcelain=v2 --ignored`, folder badge aggregation | always |
+| `src/services/git.rs` | ~230 | Repository info: branch from `.git/HEAD`, file statuses via `git status --porcelain=v2 --ignored`, tracked-only change badges and folder aggregation | always |
 | `src/diag.rs` | ~60 | Console-less crash diagnostics (`%APPDATA%\StarFile\panic.log` + event trail) | always |
+| `src/services/logging.rs` | ~230 | Rolling application log (`%APPDATA%\StarFile\starfile.log`), `STARFILE_LOG` level, panic integration | always |
 | `src/shell.rs` | ~980 | Win32: `IShellItemImageFactory` icons, shell verb tree, type names, native context menu, OLE drag-out, DWM cloak, resize subclass | Windows |
 | `src/shell_unix.rs` | ~275 | freedesktop icons (theme lookup, SVG via resvg, `image` thumbnails), type names, stubs | non-Windows |
 | `src/win.rs` | ~630 | Win32: drives, clipboard (CF_HDROP), single instance, autostart, default file manager, properties, terminals, DWM accent | Windows |

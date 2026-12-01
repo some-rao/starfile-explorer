@@ -4,7 +4,59 @@ Living task board. Update it after every task: mark what actually landed, note
 verification commands and their result, and move unfinished work to "Next".
 Architectural choices go to [`decision.md`](decision.md).
 
-## Current task — inline Git status badges (2026-11-25)
+## Current task — Git dots, decimal sizes, selectable columns, logging (2026-12-01)
+
+- [x] Git badges are colored dots (modified/added/renamed/conflict) drawn inline
+      in Details and at the top-right of Grid tiles. Untracked (`?`) and ignored
+      (`!`) files no longer get a badge.
+- [x] `format_size` uses a decimal point and space (`12.7 MB`) while keeping
+      1024-based units.
+- [x] `ColumnPrefs` + `columns_scope` in `Config`; per-folder overrides in
+      `FolderView.columns`. Name is always shown; Date/Type/Size toggle.
+- [x] View dropdown gains a **Sütunlar** submenu with the three toggles and an
+      "all folders / this folder only" scope pair. The scope works even when
+      `remember_views` is off.
+- [x] New `services/logging.rs`: rolling file log, `STARFILE_LOG` level,
+      `STARFILE_LOG_FILE` override, panic integration, crate-root macros.
+      Instrumented startup, actions, navigation, listing, search, Git, jobs,
+      config, toasts and panics.
+- [x] Added unit tests: size formatting, config defaults/legacy load,
+      `FolderView` round-trip, tracked-only folder badges, log level parsing.
+- [x] Updated `decision.md`, `docs/dev/low-level-design.md`,
+      `docs/dev/architecture.md`.
+- [ ] Manual desktop check: dot contrast, column menu, log contents.
+- [ ] `cargo clippy` unavailable in this image (component not installed).
+
+| Command | Result |
+|---|---|
+| `cargo check --offline` (Linux) | pass — only the 8 pre-existing `system.rs` dead-code warnings |
+| `cargo check --offline --features screenshot` (Linux) | pass |
+| `cargo test --offline` (Linux) | pass — 64 lib tests, 1 ignored |
+| Windows toolchain `cargo check --offline` | pass |
+
+## Completed — empty folders and WSL-aware breadcrumb (2026-11-28)
+
+- [x] Empty folders now skip the table and show only `Bu klasör boş.` centred;
+      no column headers, no action buttons.
+- [x] `Entry.empty_dir` is probed during the background listing; empty folders
+      use a muted blue-grey folder glyph in Details and Grid views.
+- [x] Breadcrumb: WSL UNC roots render as `Linux (Distro)` (penguin badge),
+      middle segments collapse into `…`, and the trailing chevron is gone.
+- [x] Added unit tests for WSL parsing and empty-directory detection.
+- [x] Updated `docs/dev/low-level-design.md`, `decision.md`.
+- [ ] Manual desktop check: narrow window collapsing and icon contrast.
+
+| Command | Result |
+|---|---|
+| `cargo check --offline` (Linux) | pass — only the 8 pre-existing `system.rs` dead-code warnings |
+| `cargo check --offline --features screenshot` (Linux) | pass |
+| `cargo test --offline` (Linux) | pass — 58 lib tests, 1 ignored |
+| Windows toolchain `cargo check --offline` | pass |
+
+Note: this WSL image's `cc` on `PATH` is a broken shim (`/home/jatin/bin/cc`);
+tests link with `PATH=/usr/bin:/bin:$HOME/.cargo/bin:$PATH`.
+
+## Completed — inline Git status badges (2026-11-25)
 
 - [x] Removed the Git column, header, width budget, toggle action, context-menu
       item and palette command. `Config.git_column` is kept as a legacy field.

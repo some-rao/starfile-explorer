@@ -30,6 +30,12 @@ pub const APP_ID: &str = "io.github.some_rao.StarFile";
 
 /// Process entry point: handle single-instance handoff, then run the UI.
 pub fn run() -> eframe::Result<()> {
+    // First line of defence: a log file exists before anything else runs.
+    logging::init();
+    crate::log_info!(
+        "run: starting (args: {:?})",
+        std::env::args().collect::<Vec<_>>()
+    );
     diag::install();
     // Inherit settings written under the old (Swift Explorer) name before the
     // window is created.
@@ -61,12 +67,17 @@ pub fn run() -> eframe::Result<()> {
         .filter(|_| !hidden)
         .map(|a| PathBuf::from(a.trim_end_matches('"')));
     if hidden && win::is_serving() || !hidden && win::hand_off(start.as_deref()) {
+        crate::log_info!("run: handed startup off to an existing instance");
         return Ok(());
     }
     // Count this process only after it has not handed startup off elsewhere.
     update::startup_guard();
     // On first run (no saved window geometry) open maximized.
     let first_run = eframe::storage_dir(APP_NAME).is_none_or(|d| !d.join("app.ron").exists());
+    crate::log_info!(
+        "run: owning this instance (hidden={hidden}, start={:?}, first_run={first_run})",
+        start
+    );
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_maximized(first_run)
@@ -98,9 +109,14 @@ pub fn run() -> eframe::Result<()> {
     app::prefetch_startup(start.clone());
     #[cfg(feature = "screenshot")]
     screenshot::init();
-    eframe::run_native(
+    let result = eframe::run_native(
         APP_NAME,
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, start, hidden)))),
-    )
+    );
+    match &result {
+        Ok(()) => crate::log_info!("run: event loop exited normally"),
+        Err(error) => crate::log_error!("run: event loop failed: {error}"),
+    }
+    result
 }

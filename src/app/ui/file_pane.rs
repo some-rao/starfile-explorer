@@ -225,7 +225,10 @@ impl App {
             }
         }
 
-        {
+        // Boş görünüm: sütun başlıkları çizilmez. Gerçek bir klasör boşsa
+        // yalnızca ortalanmış mesaj gösterilir; arama/filtre sonuçları da aynı
+        // sade düzeni kullanır. Eylemler ve başlıklar bilinçli olarak yok.
+        let empty_msg: Option<&str> = {
             let t = &self.tabs[self.active];
             if let Some(err) = &t.error {
                 ui.add_space(8.0);
@@ -234,23 +237,38 @@ impl App {
                     crate::i18n::tf("⚠  Bu klasöre erişilemiyor: {}", &[&err]),
                 );
             }
-            if t.view.is_empty() && !t.is_loading() && t.error.is_none() {
-                let msg = if t.search.as_ref().is_some_and(|s| !s.done) {
-                    crate::i18n::t("Aranıyor…")
+            if t.view.is_empty() && !t.is_loading() {
+                if t.error.is_some() {
+                    Some("")
+                } else if t.search.as_ref().is_some_and(|s| !s.done) {
+                    Some(crate::i18n::t("Aranıyor…"))
                 } else if t.search.is_some() {
-                    crate::i18n::t("Aramanızla eşleşen öğe yok.")
+                    Some(crate::i18n::t("Aramanızla eşleşen öğe yok."))
                 } else if !t.filter.is_empty() {
-                    crate::i18n::t("Filtreyle eşleşen öğe yok — tüm alt klasörlerde aramak için Enter'a basın.")
+                    Some(crate::i18n::t(
+                        "Filtreyle eşleşen öğe yok — tüm alt klasörlerde aramak için Enter'a basın.",
+                    ))
                 } else {
-                    crate::i18n::t("Bu klasör boş.")
-                };
-                ui.add_space(40.0);
-                ui.vertical_centered(|ui| ui.label(RichText::new(msg).weak()));
+                    Some(crate::i18n::t("Bu klasör boş."))
+                }
+            } else {
+                None
             }
-        }
+        };
 
         self.item_rects.clear();
-        if self.view_level == 0 {
+        if let Some(msg) = empty_msg {
+            if !msg.is_empty() {
+                let rect = ui.available_rect_before_wrap();
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    msg,
+                    ui_font(15.0),
+                    ui.visuals().weak_text_color(),
+                );
+            }
+        } else if self.view_level == 0 {
             self.details_view(ui, actions);
         } else {
             self.grid_view(ui, actions);
@@ -320,10 +338,12 @@ impl App {
             asc,
             item_rects,
             remember_views,
+            columns,
             pane_no,
             ..
         } = self;
         let (sort, asc, show_ext, accent) = (*sort, *asc, *show_ext, *accent);
+        let columns = *columns;
         let pane_no = *pane_no;
         let t = &mut tabs[*active];
         let in_search = t.search.is_some();
@@ -342,7 +362,10 @@ impl App {
         // Sağ kenarda metin pencere kenarına yapışmasın: Explorer'da Boyut sütunu
         // ile çerçeve arasında bir boşluk var.
         let avail = ui.available_width();
-        let show_type = avail > 620.0;
+        // Tarih ve boyut kullanıcı seçimine bağlı; tür ayrıca dar bölmede gizlenir.
+        let show_date = columns.modified;
+        let show_type = columns.kind && avail > 620.0;
+        let show_size = columns.size;
         let table_w = (avail - 12.0).max(240.0);
         ui.set_max_width(table_w);
 
@@ -364,9 +387,14 @@ impl App {
         let w_loc = (px("Some Folder Name") + pad).clamp(120.0, 240.0);
         let w_date = (px("00.00.0000 00:00").max(head(crate::i18n::t("Değiştirme tarihi"))) + pad)
             .clamp(110.0, (table_w * 0.24).max(130.0));
-        let w_size = (px("000,00 MB").max(head(crate::i18n::t("Boyut"))) + pad).clamp(80.0, 170.0);
+        let w_size = (px("000.00 MB").max(head(crate::i18n::t("Boyut"))) + pad).clamp(80.0, 170.0);
         let w_type_max = px("Microsoft Edge PDF Document").max(head(crate::i18n::t("Tür"))) + pad;
-        let gaps = gap * (2.0 + show_type as i32 as f32 + in_search as i32 as f32);
+        let visible_cols = 1
+            + show_date as i32
+            + show_type as i32
+            + show_size as i32
+            + in_search as i32;
+        let gaps = gap * (visible_cols.saturating_sub(1)) as f32;
         let loc_w = if in_search { w_loc } else { 0.0 };
         // Ad sütunu içeriğe göre ölçülür: en uzun adlar yazı tipiyle ölçülür ve
         // 220–460 px arasında tutulur. Artan yer sağdaki boşluk sütununa gider;
@@ -388,18 +416,28 @@ impl App {
                 cand.sort_by_key(|s| std::cmp::Reverse(s.chars().count()));
             }
             let longest = cand.iter().map(|s| px(s)).fold(0.0_f32, f32::max);
-            (longest + 34.0 + if git.is_some() { 22.0 } else { 0.0 }).clamp(220.0, 460.0)
+            (longest + 34.0 + if git.is_some() { 16.0 } else { 0.0 }).clamp(220.0, 460.0)
         };
         let w_type = w_type_max.clamp(110.0, (table_w * 0.50).max(160.0));
         // Dar bölmede sütunlar taşmasın: önce addan kıs.
-        let fixed = w_date + w_size + if show_type { w_type } else { 0.0 } + loc_w + gaps;
+        let fixed = (if show_date { w_date } else { 0.0 })
+            + (if show_size { w_size } else { 0.0 })
+            + (if show_type { w_type } else { 0.0 })
+            + loc_w
+            + gaps;
         let w_name = w_name.min((table_w - fixed).max(150.0));
 
         // İlk karede panel genişliği henüz oturmamış olur (yan paneller çizilmemiş);
         // sütun genişlikleri o karede oluşursa çarpık değerler kalıcılaşır. Bu yüzden
         // ilk iki kare ayrı bir anahtar kullanır, gerçek durum oturmuş genişlikle doğar.
+        // Sütun kümesi değişince egui_extras'ın kayıtlı genişlikleri başka
+        // sütunlara kaymasın: görünür sütun maskesi anahtara girer.
+        let col_mask = u8::from(show_date)
+            | (u8::from(show_type) << 1)
+            | (u8::from(show_size) << 2)
+            | (u8::from(in_search) << 3);
         let salt: String = format!(
-            "{}:p{}",
+            "{}:p{}:c{col_mask}",
             if ui.ctx().cumulative_pass_nr() < 3 {
                 "details_cols_boot".to_string()
             } else if *remember_views {
@@ -451,13 +489,15 @@ impl App {
                     .clip(true),
             );
         }
-        table = table.column(
-            Column::initial(w_date)
-                .at_least(100.0)
-                .at_most((table_w * 0.40).max(140.0))
-                .resizable(true)
-                .clip(true),
-        );
+        if show_date {
+            table = table.column(
+                Column::initial(w_date)
+                    .at_least(100.0)
+                    .at_most((table_w * 0.40).max(140.0))
+                    .resizable(true)
+                    .clip(true),
+            );
+        }
         if show_type {
             table = table.column(
                 Column::initial(w_type)
@@ -467,13 +507,15 @@ impl App {
                     .clip(true),
             );
         }
-        table = table.column(
-            Column::initial(w_size)
-                .at_least(70.0)
-                .at_most((table_w * 0.35).max(120.0))
-                .resizable(true)
-                .clip(true),
-        );
+        if show_size {
+            table = table.column(
+                Column::initial(w_size)
+                    .at_least(70.0)
+                    .at_most((table_w * 0.35).max(120.0))
+                    .resizable(true)
+                    .clip(true),
+            );
+        }
         // Sağdaki boşluğu yutan görünmez sütun: satır vurgusu pencere kenarına kadar
         // sürsün ve sütunlar daraldığında fazla yer oraya gitsin.
         table = table.column(Column::remainder().resizable(false));
@@ -546,16 +588,20 @@ impl App {
                 if in_search {
                     head(&mut h, crate::i18n::t("Klasör"), None, false);
                 }
-                head(
-                    &mut h,
-                    crate::i18n::t("Değiştirme tarihi"),
-                    Some(SortKey::Modified),
-                    false,
-                );
+                if show_date {
+                    head(
+                        &mut h,
+                        crate::i18n::t("Değiştirme tarihi"),
+                        Some(SortKey::Modified),
+                        false,
+                    );
+                }
                 if show_type {
                     head(&mut h, crate::i18n::t("Tür"), Some(SortKey::Type), false);
                 }
-                head(&mut h, crate::i18n::t("Boyut"), Some(SortKey::Size), false);
+                if show_size {
+                    head(&mut h, crate::i18n::t("Boyut"), Some(SortKey::Size), false);
+                }
                 // Sağdaki boşluk sütunu
                 h.col(|_ui| {});
             })
@@ -616,6 +662,7 @@ impl App {
                             e.is_dir,
                             &e.ext,
                             e.plain_dir,
+                            e.empty_dir,
                             18.0,
                             fsutil::icon(&e),
                         );
@@ -692,12 +739,14 @@ impl App {
                             ui.add(egui::Label::new(RichText::new(loc).color(weak)).truncate());
                         });
                     }
-                    row.col(|ui| {
-                        // Tarih, tür ve boyut sol hizalı: değer sütunun sol kenarında,
-                        // başlıkla aynı hizada başlar (Explorer'ın sol hizalı düzeni).
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(e.time_label.as_str()).color(weak));
-                    });
+                    if show_date {
+                        row.col(|ui| {
+                            // Tarih, tür ve boyut sol hizalı: değer sütunun sol kenarında,
+                            // başlıkla aynı hizada başlar (Explorer'ın sol hizalı düzeni).
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(e.time_label.as_str()).color(weak));
+                        });
+                    }
                     if show_type {
                         row.col(|ui| {
                             ui.add_space(4.0);
@@ -709,18 +758,20 @@ impl App {
                             );
                         });
                     }
-                    row.col(|ui| {
-                        ui.add_space(4.0);
-                        let s = if e.is_dir {
-                            dir_sizes
-                                .get(&e.path)
-                                .map(|s| fsutil::format_size(*s))
-                                .unwrap_or_default()
-                        } else {
-                            fsutil::format_size(e.size)
-                        };
-                        ui.label(RichText::new(s).color(weak));
-                    });
+                    if show_size {
+                        row.col(|ui| {
+                            ui.add_space(4.0);
+                            let s = if e.is_dir {
+                                dir_sizes
+                                    .get(&e.path)
+                                    .map(|s| fsutil::format_size(*s))
+                                    .unwrap_or_default()
+                            } else {
+                                fsutil::format_size(e.size)
+                            };
+                            ui.label(RichText::new(s).color(weak));
+                        });
+                    }
                     // Sağdaki boşluk sütunu
                     row.col(|_ui| {});
 
@@ -960,26 +1011,30 @@ impl App {
                         } else {
                             Color32::WHITE
                         };
-                        match images.get(&key, &e.path, px, icon_only) {
-                            Img::Ready(tex) => {
-                                let r = fit_rect(tex.size_vec2(), img_rect);
-                                painter.image(
-                                    tex.id(),
-                                    r,
-                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                    tint,
-                                );
-                                if thumb && !icon_only {
-                                    painter.rect_stroke(
+                        if e.is_dir && e.empty_dir {
+                            paint_empty_folder(&painter, img_rect);
+                        } else {
+                            match images.get(&key, &e.path, px, icon_only) {
+                                Img::Ready(tex) => {
+                                    let r = fit_rect(tex.size_vec2(), img_rect);
+                                    painter.image(
+                                        tex.id(),
                                         r,
-                                        0.0,
-                                        Stroke::new(1.0_f32, Color32::from_black_alpha(40)),
-                                        egui::StrokeKind::Outside,
+                                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                        tint,
                                     );
+                                    if thumb && !icon_only {
+                                        painter.rect_stroke(
+                                            r,
+                                            0.0,
+                                            Stroke::new(1.0_f32, Color32::from_black_alpha(40)),
+                                            egui::StrokeKind::Outside,
+                                        );
+                                    }
                                 }
+                                Img::Failed => paint_fallback(&painter, img_rect, e.is_dir),
+                                Img::Pending => {}
                             }
-                            Img::Failed => paint_fallback(&painter, img_rect, e.is_dir),
-                            Img::Pending => {}
                         }
                         // Ad (en fazla 2 satır, ortalı) ya da yeniden adlandırma kutusu
                         let name_rect = Rect::from_min_max(
@@ -992,12 +1047,12 @@ impl App {
                             git.as_ref().and_then(|g| g.file_badge(&e.path))
                         };
                         if let Some(b) = badge {
+                            // Nokta simge kutucuğunun sağ üst köşesinde durur; ad
+                            // alanının soluna taşımak metni sıkıştırıyordu.
                             paint_git_badge(
                                 &painter,
-                                name_rect.left_top(),
+                                egui::pos2(img_rect.right() - 5.0, img_rect.top() + 5.0),
                                 b,
-                                ui.visuals().extreme_bg_color,
-                                ui.visuals().weak_text_color(),
                             );
                         }
                         match renaming.as_mut().filter(|rn| rn.path == e.path) {

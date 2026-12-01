@@ -1,7 +1,8 @@
 //! Persistent settings schema and config-file discovery.
 //!
-//! The on-disk JSON schema is intentionally unchanged; versioning and atomic
-//! writes will be added in a later step without breaking existing files.
+//! `Config` is annotated with `#[serde(default)]`, so new fields can be added
+//! without breaking existing files: a config written by an older build loads
+//! with the new fields set to their defaults.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -9,6 +10,34 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::models::sort::SortKey;
+
+/// Which optional Details columns are visible. The Name column is always
+/// shown, so it has no flag here.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct ColumnPrefs {
+    pub(crate) modified: bool,
+    pub(crate) kind: bool,
+    pub(crate) size: bool,
+}
+
+impl Default for ColumnPrefs {
+    fn default() -> Self {
+        // Explorer shows Date modified, Type and Size by default.
+        Self {
+            modified: true,
+            kind: true,
+            size: true,
+        }
+    }
+}
+
+/// Identifies one toggleable Details column for `Action::SetColumn`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ColumnKind {
+    Modified,
+    Kind,
+    Size,
+}
 
 /// A folder's own view. `None` means "this folder did not override the
 /// setting", so a folder that only changes sorting does not freeze the view
@@ -21,6 +50,8 @@ pub(crate) struct FolderView {
     pub(crate) grouped: Option<bool>,
     pub(crate) show_hidden: Option<bool>,
     pub(crate) show_ext: Option<bool>,
+    /// Per-folder column override; only read when `columns_scope` is 1.
+    pub(crate) columns: Option<ColumnPrefs>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -57,6 +88,12 @@ pub(crate) struct Config {
     pub(crate) remember_views: bool,
     /// Lowercase path -> folder view.
     pub(crate) folder_views: HashMap<String, FolderView>,
+    /// Global Details column selection. Also the fallback for folders that do
+    /// not override it when `columns_scope` is 1.
+    pub(crate) columns: ColumnPrefs,
+    /// 0 = the column selection applies to every folder, 1 = each folder keeps
+    /// its own selection.
+    pub(crate) columns_scope: u8,
     /// Legacy: the Git column was replaced by inline status badges. Kept so
     /// existing config files round-trip without a schema change; no longer read.
     pub(crate) git_column: bool,
@@ -91,6 +128,8 @@ impl Default for Config {
             previous_folder_app: None,
             remember_views: true,
             folder_views: HashMap::new(),
+            columns: ColumnPrefs::default(),
+            columns_scope: 0,
             git_column: false,
             highlight: true,
             quick_look: 0,
@@ -148,4 +187,53 @@ fn legacy_config_path() -> Option<PathBuf> {
         .iter()
         .map(|name| dir.join(name).join("config.json"))
         .find(|path| path.exists())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_columns_are_explorer_like() {
+        let columns = ColumnPrefs::default();
+        assert!(columns.modified);
+        assert!(columns.kind);
+        assert!(columns.size);
+        assert_eq!(Config::default().columns, columns);
+        assert_eq!(Config::default().columns_scope, 0);
+    }
+
+    #[test]
+    fn old_config_without_column_fields_still_loads() {
+        // A config written before the columns feature: serde(default) must fill
+        // the new fields without touching the old ones.
+        let json = r#"{"show_hidden":true,"view_level":2}"#;
+        let cfg: Config = serde_json::from_str(json).unwrap();
+        assert!(cfg.show_hidden);
+        assert_eq!(cfg.view_level, 2);
+        assert_eq!(cfg.columns, ColumnPrefs::default());
+        assert_eq!(cfg.columns_scope, 0);
+    }
+
+    #[test]
+    fn folder_view_round_trips_column_override() {
+        let fv = FolderView {
+            columns: Some(ColumnPrefs {
+                modified: false,
+                kind: true,
+                size: false,
+            }),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&fv).unwrap();
+        let back: FolderView = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            back.columns,
+            Some(ColumnPrefs {
+                modified: false,
+                kind: true,
+                size: false
+            })
+        );
+    }
 }

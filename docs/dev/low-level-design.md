@@ -89,14 +89,14 @@ Rendering (line numbers are indicative; the file grows faster than this table):
 |---|---|---|
 | `tab_bar` | 2035 | 34 px strip; drag region added *first*; tabs max 236 px; caption buttons 46×30 |
 | `toolbar` / `toolbar_row` | — | one card: back/forward/refresh, New/View/Sort/Split/More, path bar, palette launcher |
-| `crumbs` / `crumb_children` | ~2241 / ~2269 | longest known-folder ancestor; overflow into `«` |
+| `crumbs` / `crumb_children` | `ui/address_bar.rs` | longest known-folder ancestor; WSL UNC → `Linux (Distro)`; middle overflow into `…`; no trailing chevron |
 | `address_bar` | 2281 | edit mode with autocomplete from `subdirs_cached` (never hits disk inline) |
 | `nav_row` / `tree_node` / `sidebar` | 2745 / 2777 / 2824 | 24 px rows, 16 px indent, max 2000 children |
 | `card_surface` / `sidebar_card` / `content_card` | — | rounded canvas/card surfaces, radius `R_CARD` |
 | `home_page` / `pc_page` | 2933 / 3014 | tiles 250×62 / drive cards 262×54 |
 | `pane_body` / `split_area` | — | single pane vs the two-pane split |
-| `file_area` | 3362 | background clicks, marquee, drop, empty states |
-| `details_view` | 3446 | `TableBuilder`, fixed columns by width, group headers 34 px |
+| `file_area` | `ui/file_pane.rs` | background clicks, marquee, drop; empty folders draw only a centred message — no headers, no actions |
+| `details_view` | 3446 | `TableBuilder`, optional Date/Type/Size columns, group headers 34 px |
 | `grid_view` | 3647 | manual virtualization, tile = `max(size+22,80)` × `size+76`, ≤3 name lines |
 | `quick_look_ui` / `preview_body` | — | Space overlay; the only preview surface |
 | `status_bar` | 3944 | counts, selection size, search progress, view toggles |
@@ -145,10 +145,14 @@ flat nav/command bars.
   jank to the WM-driven resize; it never tweens the window size itself.
 - Glyph modules `g` (771-835): Segoe Fluent Icons on Windows, bundled `assets/fluent-icons.ttf` elsewhere.
 - `flat_icon` (853), `glyph_job` (866), `icon_label` (926): toolbar/sidebar glyph buttons.
-- `git_badge` / `paint_git_badge` (`ui/widgets.rs`): rounded status letter drawn next to a name in
-  Details and Grid views — `M` amber, `?` green, `!` dimmed. `GitInfo::folder_badges()` aggregates
-  descendant states once per snapshot (priority modified > untracked > ignored), so folder rows
-  bubble up changes without per-row scans.
+- `git_badge` / `paint_git_badge` (`ui/widgets.rs`): a small colored **dot** drawn inline
+  before the name in Details view and at the top-right of the icon tile in Grid view.
+  Colors: modified/deleted amber, added green, renamed blue, conflict red. Only files
+  **tracked** by Git get a dot; untracked (`?`) and ignored (`!`) paths are filtered out in
+  `badge_for`, so a repository full of new files does not look entirely dirty.
+  `GitInfo::folder_badges()` aggregates descendant states once per snapshot
+  (priority conflict > modified > renamed > added), so folder rows bubble up changes
+  without per-row scans.
 - `paint_icon` (1001) → `ImageCache::get`, `fit_rect` (1018) letterboxes; `paint_fallback` (983) draws an
   emoji/shape when the shell fails.
 - `display_name` (1023) strips the extension for display when `show_ext == false` (byte slicing).
@@ -304,9 +308,10 @@ Dialogs swallow all keys except the Ctrl+V edge probe (`A:1453`, `1467-1469`).
   from followed metadata, hidden from a leading dot (`F:26-46`).
 - Hidden test = hidden **or** system (`F:49-51`).
 - `Entry` (54-68): `name`, `name_lower`, `path`, `is_dir`, `size` (0 for dirs), `modified`, `created`,
-  `hidden`, `ext` (lowercase, empty for dirs), `plain_dir` (ordinary folder → shared standard icon).
-  `from_metadata` (71-95) uses attributes for `is_dir` (so junctions count), silently drops missing times,
-  and sets `plain_dir` only on Windows for dirs without read-only/system/reparse.
+  `hidden`, `ext` (lowercase, empty for dirs), `plain_dir` (ordinary folder → shared standard icon),
+  `empty_dir` (folder with no entries → muted blue-grey icon). `from_metadata` (71-95) uses attributes for
+  `is_dir` (so junctions count), silently drops missing times, sets `plain_dir` only on Windows for dirs
+  without read-only/system/reparse, and probes `read_dir` once for directories to set `empty_dir`.
 
 ### 3.2 Sorting
 
@@ -370,7 +375,8 @@ Transfer pipeline (details in [`workflows.md#10-copy--move-job`](workflows.md#10
 
 ### 3.7 Formatting / preview / tests
 
-- `format_size` (223-236): binary divisors but SI-looking labels, comma decimal.
+- `format_size` (223-236): binary (1024-based) divisors with SI-looking labels and a
+  decimal point (`12.7 MB`), matching Explorer's unit names.
 - `format_time` (238-243): `%d.%m.%Y %H:%M` local.
 - `DATE_GROUPS` (246): Turkish-only bucket names; `date_group` (249-279) maps to 8 buckets
   (today/future, yesterday, earlier this week, last week, earlier this month, last month, earlier this
@@ -383,6 +389,28 @@ Transfer pipeline (details in [`workflows.md#10-copy--move-job`](workflows.md#10
   (3k + 15k names), copy with read-only file + `syncing` flag. `shell.rs` also has
   `shell_icons_have_valid_premultiplied_alpha`. `update::tests::install_swaps_the_exe` is `#[ignore]`d
   (network).
+
+### 3.8 Column selection and application logging
+
+- `ColumnPrefs { modified, kind, size }` (`config/settings.rs`) is persisted as
+  `Config.columns` (global) and optionally `FolderView.columns` (per folder). The Name
+  column is always rendered; Type still auto-hides when the pane is ≤ 620 px wide.
+- `Config.columns_scope`: `0` = one selection for every folder, `1` = each folder keeps its
+  own. `App::set_column` updates the effective set and then either `global_columns` or the
+  active folder's override; `App::set_columns_scope` migrates the visible set on switch.
+  Column state is independent of `remember_views` and is applied by
+  `sync_folder_view` (also before the first frame).
+- View menu → **Sütunlar**: Name (fixed, checked, disabled), Date modified, Type, Size, and
+  a "all folders / this folder only" scope pair.
+- `services/logging.rs`: `logging::init()` runs first in `lib.rs::run` and appends to
+  `%APPDATA%\StarFile\starfile.log` (override with `STARFILE_LOG_FILE`). The level comes
+  from `STARFILE_LOG` (`off|error|warn|info|debug|trace`, default `info`). The file rotates
+  to `starfile.log.1` at 4 MiB. Writes use `try_lock`, so a panic hook can never deadlock;
+  a failed write is silently dropped. Macros `log_error!`, `log_warn!`, `log_info!`,
+  `log_debug!`, `log_trace!` are exported at the crate root.
+- Instrumented call sites: startup/hand-off, `App::new`, config save, every `Action::apply`
+  (Debug), tab navigation, listing start/finish/errors, search start/finish, Git probes,
+  job start/finish, toasts, and `diag::install` panics.
 
 ---
 

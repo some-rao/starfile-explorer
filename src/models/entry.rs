@@ -64,6 +64,9 @@ pub struct Entry {
     /// Pre-formatted modification time ("day.month.year hour:minute"). Avoids
     /// repeating the chrono conversion for every list row on every frame.
     pub time_label: String,
+    /// Folder with no entries at all. Used to draw a distinct, muted folder
+    /// icon so empty folders are recognisable without opening them.
+    pub empty_dir: bool,
 }
 
 impl Entry {
@@ -81,6 +84,7 @@ impl Entry {
                 .map(|e| e.to_string_lossy().to_lowercase())
                 .unwrap_or_default()
         };
+        let empty_dir = is_dir && dir_is_empty(&path);
         Entry {
             name_lower: name.to_lowercase(),
             name,
@@ -95,8 +99,15 @@ impl Entry {
                 && is_dir
                 && attrs & (ATTR_READONLY | ATTR_SYSTEM | ATTR_REPARSE) == 0,
             time_label: format_time(md.modified().ok()),
+            empty_dir,
         }
     }
+}
+
+/// `read_dir` bir öğe döndürmezse klasör boştur. Okunamayan klasörler (izin
+/// yok, bağlantı koptu) "boş" sayılmaz; normal ikonlarıyla kalırlar.
+fn dir_is_empty(path: &Path) -> bool {
+    fs::read_dir(path).is_ok_and(|mut rd| rd.next().is_none())
 }
 
 pub fn kind_label(e: &Entry) -> String {
@@ -133,5 +144,34 @@ pub fn icon(e: &Entry) -> &'static str {
         | "html" | "css" | "js" | "ts" | "rs" | "py" | "c" | "cpp" | "h" | "cs" | "java" | "go"
         | "lua" | "sh" => "📝",
         _ => "📄",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn empty_dir_flag_tracks_directory_contents() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "starfile-empty-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let md = fs::metadata(&root).unwrap();
+
+        let e = Entry::from_metadata(root.clone(), &md);
+        assert!(e.is_dir);
+        assert!(e.empty_dir);
+
+        fs::write(root.join("a.txt"), b"x").unwrap();
+        let e = Entry::from_metadata(root.clone(), &md);
+        assert!(!e.empty_dir);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

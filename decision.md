@@ -4,6 +4,116 @@ Short architectural decisions that are easy to lose in chat. Keep the newest
 entry at the top; once a decision is superseded, mark it as such rather than
 rewriting history.
 
+## 2026-12-01 — Git dots, decimal sizes, selectable columns, application log
+
+### Context
+
+Three UI complaints and a debuggability request landed together:
+
+1. The letter badges (`M`/`?`/`!`) looked heavy in both list and tile views, and
+   every untracked file in a repository showed a `?` badge even though it was
+   not a meaningful change.
+2. Sizes rendered as `12,7 MB` (comma decimal), which reads as a thousands
+   separator to many users.
+3. The Details columns (Date modified / Type / Size) were fixed. Users wanted
+   to choose which columns appear and whether that choice is global or per
+   folder.
+4. Desktop releases have no console; debugging required a persistent log.
+
+### Decision
+
+- **Git badge → dot.** `GitBadge` is now `Modified`, `Added`, `Renamed`,
+  `Conflict`; `badge_for` returns `None` for `?` and `!`, so only tracked
+  changes are surfaced. The dot is painted inline before the name in Details
+  and at the top-right of the icon tile in Grid, with fixed colors
+  (amber/green/blue/red) and `4.2 * text_factor()` radius. Folder badges keep
+  bubbling up with priority conflict > modified > renamed > added.
+- **Sizes.** `format_size` keeps 1024-based units but formats with a `.`
+  decimal point and a space before the unit (`12.7 MB`).
+- **Columns.** `ColumnPrefs { modified, kind, size }` defaults to all-on; Name
+  is always rendered and Type still auto-hides below 620 px. `Config.columns`
+  is the global set and `Config.columns_scope` (0 global, 1 per folder) selects
+  how it is applied. `FolderView.columns` stores per-folder overrides. Column
+  state is independent of `remember_views`, so per-folder columns work even
+  when view remembering is off. The View dropdown gains a **Sütunlar** submenu
+  with Name (fixed), the three toggles, and the scope pair.
+- **Logging.** New `services/logging.rs`: append-only file in the config dir,
+  4 MiB rotation to `.1`, level from `STARFILE_LOG` (default `info`), path
+  override `STARFILE_LOG_FILE`, `try_lock` writes so the panic hook cannot
+  deadlock, and crate-root macros. `logging::init()` is the first call in
+  `run()`. Panic messages are duplicated into the rolling log from
+  `diag::install`. Instrumentation covers startup/hand-off, `App::new`, config
+  saves, every action (Debug), navigation, listing, search, Git probes, jobs and
+  toasts.
+
+### Consequences
+
+- Old configs load unchanged (`Config` has `#[serde(default)]`); new fields
+  fall back to Explorer-like defaults.
+- The Git status map still records `?`/`!` (used for `dirty`), but they never
+  produce a badge.
+- Two new i18n keys were added to all eight tables: `Sütunlar`,
+  `Tüm klasörlerde geçerli`, `Yalnızca bu klasörde`.
+- Logging is best-effort: under mutex contention a line may be dropped rather
+  than blocking the UI.
+
+### Verification
+
+- Unit tests: size formatting, default/legacy config, `FolderView` round-trip,
+  tracked-only folder badges, logging level parsing.
+- `cargo check`, `cargo test` (64 pass, 1 ignored), `--features screenshot`
+  check, and the Windows toolchain check.
+- Manual: open a repo with untracked files (no dots), toggle columns in View →
+  Sütunlar, switch the scope and navigate between folders, then inspect
+  `%APPDATA%\StarFile\starfile.log` (or `STARFILE_LOG_FILE`).
+
+## 2026-11-28 — Empty folders and a WSL-aware breadcrumb
+
+### Context
+
+The empty-folder message was drawn at a fixed offset *before* the table, so it
+appeared above the column headers in small grey text. With zero items the
+headers were pure clutter, and the previous iteration's action buttons were
+unwanted. Empty folders also looked identical to populated ones in the list.
+The breadcrumb rendered `This PC > \\wsl.localhost\Ubuntu` (WSL is not a child
+of This PC), showed the raw UNC segment, had no middle-segment collapsing, and
+left a chevron after the last segment.
+
+### Decision
+
+- When a folder has no visible entries, skip the details/grid table entirely
+  and paint only `Bu klasör boş.` centred in the content area. No column
+  headers, no action buttons, no icon. Search/filter "no matches" messages use
+  the same centred layout; an unreadable folder shows only its error line.
+- Probe directory emptiness once while building each `Entry`
+  (`Entry::empty_dir`). Empty folders get a muted blue-grey folder glyph with a
+  short centre line instead of the platform shell icon, in both Details and
+  Grid views. The probe runs in the existing background listing thread; it
+  costs one `read_dir` per folder (including search hits), which is acceptable
+  for local folders and avoids per-frame checks.
+- Detect `\\wsl.localhost\<distro>` and `\\wsl$\<distro>` paths and render the
+  root as `Linux (Distro)` with a penguin badge, never under This PC.
+- Collapse overflowing **middle** breadcrumb segments into a `…` menu while
+  keeping the first and last visible. Draw separators only *between* items, so
+  there is no trailing chevron; each separator opens the children menu of the
+  segment before it.
+- No new i18n keys: the empty message already existed and the WSL label is
+  generated from the distro name.
+
+### Consequences
+
+- `Entry` gained a field; test fixtures were updated.
+- The breadcrumb no longer offers a menu on the leading This PC icon; the
+  separator after the first crumb covers that case.
+
+### Verification
+
+- Unit tests: WSL UNC parsing, empty-directory detection (temp directory), and
+  middle-segment collapsing (first/last never hidden).
+- `cargo test` on Linux; Windows toolchain `cargo check`.
+- Manual: open an empty folder (centred message, no headers), inspect empty vs
+  populated folder icons, and narrow the window to confirm `…` collapsing.
+
 ## 2026-11-25 — Replace the Git column with inline status badges
 
 ### Context

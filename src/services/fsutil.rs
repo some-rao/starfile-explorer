@@ -357,7 +357,7 @@ pub fn group_name(gid: u32) -> Option<String> {
 
 // ---------------------------------------------------------------- işler (kopyala/taşı/sil/boyut)
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum JobKind {
     Transfer,
     Delete,

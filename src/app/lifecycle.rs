@@ -6,9 +6,20 @@ use crate::app::*;
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, start: Option<PathBuf>, hidden: bool) -> App {
         let ctx = cc.egui_ctx.clone();
+        crate::log_info!("app: creating window (start={start:?}, hidden={hidden})");
         setup_fonts(&ctx);
 
         let cfg = load_config();
+        crate::log_info!(
+            "app: config loaded (theme={}, lang={}, view_level={}, sort={:?}, tabs={}, remember_views={}, columns_scope={})",
+            cfg.theme,
+            cfg.lang,
+            cfg.view_level,
+            cfg.sort,
+            cfg.tabs.len(),
+            cfg.remember_views,
+            cfg.columns_scope
+        );
         let accent = theme_accent(cfg.theme);
         apply_lang(cfg.lang);
         load_cjk_fonts(&ctx);
@@ -44,7 +55,7 @@ impl App {
         let (peek_tx, peek_rx) = std::sync::mpsc::channel();
         let (wallpaper_tx, wallpaper_rx) = std::sync::mpsc::channel();
 
-        let app = App {
+        let mut app = App {
             tabs,
             active,
             sort: cfg.sort,
@@ -60,6 +71,9 @@ impl App {
             grouped: cfg.grouped,
             remember_views: cfg.remember_views,
             folder_views: cfg.folder_views,
+            columns: cfg.columns,
+            global_columns: cfg.columns,
+            columns_scope: cfg.columns_scope.min(1),
             view_key: None,
             git_cache: HashMap::new(),
             git_tx,
@@ -145,6 +159,9 @@ impl App {
         };
         app.refresh_drives();
         app.watch_drives();
+        // Apply the active folder's remembered view (and its column selection)
+        // before the first frame, so nothing flashes the global defaults.
+        app.sync_folder_view();
         if let Some(p) = app.wallpaper_path.clone() {
             WALLPAPER_ON.store(true, Relaxed);
             app.load_wallpaper(p);
@@ -269,6 +286,8 @@ impl App {
             grouped: self.grouped.clone(),
             remember_views: self.remember_views,
             folder_views: self.folder_views.clone(),
+            columns: self.global_columns,
+            columns_scope: self.columns_scope,
             git_column: false, // legacy field, no longer read
             highlight: self.highlight,
             quick_look: self.quick_look,
@@ -280,13 +299,27 @@ impl App {
         };
         if let Some(p) = config_path() {
             if let Some(d) = p.parent() {
-                let _ = std::fs::create_dir_all(d);
-            }
-            if let Ok(s) = serde_json::to_string_pretty(&cfg) {
-                if s != self.saved_config {
-                    let _ = std::fs::write(p, &s);
-                    self.saved_config = s;
+                if let Err(error) = std::fs::create_dir_all(d) {
+                    crate::log_warn!("config: cannot create {:?}: {error}", d);
                 }
+            }
+            match serde_json::to_string_pretty(&cfg) {
+                Ok(s) => {
+                    if s != self.saved_config {
+                        match std::fs::write(&p, &s) {
+                            Ok(()) => crate::log_debug!(
+                                "config: saved {} bytes to {:?}",
+                                s.len(),
+                                p
+                            ),
+                            Err(error) => {
+                                crate::log_error!("config: cannot write {:?}: {error}", p)
+                            }
+                        }
+                        self.saved_config = s;
+                    }
+                }
+                Err(error) => crate::log_error!("config: serialize failed: {error}"),
             }
         }
     }
@@ -432,7 +465,13 @@ impl App {
     }
 
     pub(crate) fn toast(&mut self, msg: impl Into<String>, error: bool) {
-        self.toasts.push((msg.into(), Instant::now(), error));
+        let msg = msg.into();
+        if error {
+            crate::log_warn!("toast (error): {msg}");
+        } else {
+            crate::log_debug!("toast: {msg}");
+        }
+        self.toasts.push((msg, Instant::now(), error));
     }
 
     pub(crate) fn mark_views_dirty(&mut self) {
@@ -466,8 +505,65 @@ impl App {
             grouped: Some(self.grouped.iter().any(|g| g == &path)),
             show_hidden: Some(self.show_hidden),
             show_ext: Some(self.show_ext),
+            // Sütunlar kapsamdan bağımsız olarak `set_column` ile saklanır;
+            // burada var olan klasör seçimini koru.
+            columns: self.folder_views.get(&key).and_then(|fv| fv.columns),
         };
         self.folder_views.insert(key, fv);
+    }
+
+    /// Sütun seçimini bir klasöre yazar. Kapsamdan bağımsızdır; `remember_views`
+    /// kapalıyken de çalışır.
+    pub(crate) fn store_folder_columns(&mut self) {
+        let path = self.tabs[self.active].path.clone();
+        let Some(key) = Self::folder_key(&path) else {
+            return;
+        };
+        let fv = self.folder_views.entry(key).or_default();
+        fv.columns = Some(self.columns);
+    }
+
+    /// Etkin klasörün sütunlarını kapsama göre uygular: klasör başına kapsamda
+    /// klasörün kendi seçimi, yoksa genel seçim; genel kapsamda her zaman genel.
+    fn apply_columns_for(&mut self, folder: Option<ColumnPrefs>) {
+        let target = if self.columns_scope == 1 {
+            folder.unwrap_or(self.global_columns)
+        } else {
+            self.global_columns
+        };
+        self.columns = target;
+    }
+
+    /// Kullanıcı bir sütunu açıp kapatır.
+    pub(crate) fn set_column(&mut self, kind: ColumnKind, on: bool) {
+        match kind {
+            ColumnKind::Modified => self.columns.modified = on,
+            ColumnKind::Kind => self.columns.kind = on,
+            ColumnKind::Size => self.columns.size = on,
+        }
+        if self.columns_scope == 0 {
+            self.global_columns = self.columns;
+        } else {
+            self.store_folder_columns();
+        }
+        self.save_config();
+    }
+
+    /// Sütun seçiminin genel mi klasör başına mı olduğunu değiştirir.
+    pub(crate) fn set_columns_scope(&mut self, scope: u8) {
+        let scope = scope.min(1);
+        if scope == self.columns_scope {
+            return;
+        }
+        self.columns_scope = scope;
+        if scope == 0 {
+            // Görünür seçimi genel yap; kullanıcı geçişte sürpriz yaşamasın.
+            self.global_columns = self.columns;
+        } else {
+            // Bu klasörün mevcut seçimini kendi geçersiz kılması olarak sakla.
+            self.store_folder_columns();
+        }
+        self.save_config();
     }
 
     /// Etkin sekmenin klasörü değiştiyse o klasörün kayıtlı görünümünü uygula.
@@ -477,13 +573,18 @@ impl App {
             return;
         }
         self.view_key = key;
+        let path = self.tabs[self.active].path.clone();
+        let Some(key) = Self::folder_key(&path) else {
+            // Sanal konumların kendi sütun seçimi yoktur; genele dön.
+            self.apply_columns_for(None);
+            return;
+        };
+        // Sütunlar `remember_views` ayarından bağımsızdır.
+        let folder_columns = self.folder_views.get(&key).and_then(|fv| fv.columns);
+        self.apply_columns_for(folder_columns);
         if !self.remember_views {
             return;
         }
-        let path = self.tabs[self.active].path.clone();
-        let Some(key) = Self::folder_key(&path) else {
-            return;
-        };
         let Some(fv) = self.folder_views.get(&key).cloned() else {
             return;
         };
@@ -527,6 +628,7 @@ impl App {
         self.view_level = 0;
         self.sort = SortKey::Name;
         self.asc = true;
+        self.columns = self.global_columns;
         self.mark_views_dirty();
         self.save_config();
         self.toast(crate::i18n::t("Bu klasörün görünümü sıfırlandı"), false);
@@ -563,6 +665,19 @@ impl App {
     pub(crate) fn git_snapshot(&mut self, ctx: &egui::Context) -> Option<Arc<crate::git::GitInfo>> {
         while let Ok((path, info)) = self.git_rx.try_recv() {
             self.git_pending.remove(&path);
+            crate::log_trace!(
+                "git: result for {:?} -> {}",
+                path,
+                match &info {
+                    Some(i) => format!(
+                        "branch={} files={} dirty={}",
+                        i.branch,
+                        i.files.len(),
+                        i.dirty
+                    ),
+                    None => "no repo".to_string(),
+                }
+            );
             self.git_cache.insert(path, (info, Instant::now()));
         }
         let path = self.tabs[self.active].path.clone();
@@ -577,6 +692,7 @@ impl App {
         }
         if !self.git_pending.contains(&path) {
             self.git_pending.insert(path.clone());
+            crate::log_debug!("git: probing repository at {:?}", path);
             let tx = self.git_tx.clone();
             let p = path.clone();
             let ctx = ctx.clone();
@@ -798,6 +914,11 @@ impl App {
 
     /// `undoable`: bittiğinde geri-al yığınına kaydedilsin mi (geri alma işlerinin kendisi kaydedilmez)
     pub(crate) fn push_job(&mut self, job: Arc<Job>, undoable: bool) {
+        crate::log_info!(
+            "job: start {:?} '{}' (undoable={undoable})",
+            job.kind,
+            job.label
+        );
         if !undoable {
             self.silent_jobs.push(Arc::as_ptr(&job) as usize);
         }

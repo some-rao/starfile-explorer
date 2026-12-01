@@ -2,12 +2,62 @@
 
 use crate::app::*;
 
+/// `\\wsl.localhost\<distro>\...` veya `\\wsl$\<distro>\...` yolunu kök ve
+/// parçalara ayırır. Bu yollar "Bu bilgisayar"ın altında değildir; kırıntıda
+/// `Linux (Ubuntu) > home > jatin` olarak gösterilir.
+fn wsl_parts(path: &Path) -> Option<(PathBuf, String, Vec<String>)> {
+    let s = path.to_string_lossy().replace('/', "\\");
+    let trimmed = s.trim_start_matches('\\');
+    let (prefix, rest) = if let Some(r) = trimmed.strip_prefix("wsl.localhost\\") {
+        ("wsl.localhost", r)
+    } else if let Some(r) = trimmed.strip_prefix("wsl$\\") {
+        ("wsl$", r)
+    } else {
+        return None;
+    };
+    let mut it = rest.split('\\').filter(|p| !p.is_empty());
+    let distro = it.next()?.to_string();
+    let root = PathBuf::from(format!("\\\\{prefix}\\{distro}"));
+    Some((root, distro, it.map(str::to_string).collect()))
+}
+
+/// Sığmayan orta kırıntıları gizler; ilk ve son her zaman görünür kalır.
+/// Dönen değer 1. indeksten başlayarak gizlenecek parça sayısıdır.
+fn hidden_middle(widths: &[f32], avail: f32, chev_w: f32, ell_w: f32) -> usize {
+    let n = widths.len();
+    if n <= 2 {
+        return 0;
+    }
+    let width_with = |hidden_len: usize| -> f32 {
+        let tail = n.saturating_sub(1 + hidden_len);
+        let vis = 1 + usize::from(hidden_len > 0) + tail;
+        let labels: f32 = widths[0] + (1 + hidden_len..n).map(|i| widths[i]).sum::<f32>();
+        labels + if hidden_len > 0 { ell_w } else { 0.0 } + chev_w * vis.saturating_sub(1) as f32
+    };
+    let mut hidden_len = 0;
+    while 1 + hidden_len < n - 1 && width_with(hidden_len) > avail {
+        hidden_len += 1;
+    }
+    hidden_len
+}
+
 impl App {
     /// Adres çubuğundaki parçalar: (gidilecek yer, görünen ad). Explorer gibi bilinen klasörler
     /// ("İndirilenler") doğrudan, diğerleri "Bu bilgisayar > C: > …" olarak gösterilir.
     pub(crate) fn crumbs(&self, path: &Path) -> Vec<(PathBuf, String)> {
         if crate::tab::is_virtual(path) {
             return vec![(path.to_path_buf(), self.loc_name(path))];
+        }
+        // WSL UNC yolları "Bu bilgisayar"ın altında değildir: ham `\\wsl.localhost\Ubuntu`
+        // yerine `Linux (Ubuntu) > home > …` gösterilir.
+        if let Some((root, distro, parts)) = wsl_parts(path) {
+            let mut out = vec![(root.clone(), format!("Linux ({distro})"))];
+            let mut cur = root;
+            for part in parts {
+                cur = cur.join(&part);
+                out.push((cur.clone(), part));
+            }
+            return out;
         }
         let home = dirs::home_dir();
         let base = self
@@ -206,9 +256,11 @@ impl App {
             return;
         }
 
-        // Kırıntılar (breadcrumb): her parçanın sağındaki ok, alt klasör menüsünü açar; sığmayanlar « menüsüne
+        // Kırıntılar: WSL kökü "Bu bilgisayar" yerine Linux rozetiyle gösterilir.
+        // Sığmayan orta parçalar "…" menüsüne toplanır; son parçadan sonra ok yoktur.
         let path = self.tabs[self.active].path.clone();
         let crumbs = self.crumbs(&path);
+        let wsl_root = wsl_parts(&path).map(|(root, _, _)| root);
         let mut open_menu: Option<(PathBuf, Pos2)> = None;
         frame.show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -216,73 +268,110 @@ impl App {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.add_space(4.0);
-                if flat_icon(ui, g::PC, egui::vec2(30.0, 26.0), 16.0, true)
+                if let Some(root) = &wsl_root {
+                    if ui
+                        .add(egui::Button::new(RichText::new("🐧")).frame(false))
+                        .on_hover_text(root.to_string_lossy())
+                        .clicked()
+                    {
+                        actions.push(Action::Navigate(root.clone()));
+                    }
+                } else if flat_icon(ui, g::PC, egui::vec2(30.0, 26.0), 16.0, true)
                     .on_hover_text(crate::i18n::t("Bu bilgisayar"))
                     .clicked()
                 {
                     actions.push(Action::Navigate(PathBuf::from(THIS_PC)));
                 }
-                let chev = |ui: &mut egui::Ui, id: &Path| -> egui::Response {
-                    let r = flat_icon(ui, g::CHEVRON_RIGHT, egui::vec2(24.0, 26.0), 10.0, true);
-                    let _ = id;
-                    r
-                };
-                let r = chev(ui, Path::new(""));
-                if r.clicked() {
-                    open_menu = Some((PathBuf::new(), r.rect.left_bottom()));
-                }
-                // Sığanları sondan say
+
                 let font = ui_font(14.0);
-                let avail = ui.available_width() - 40.0;
-                let mut used = 0.0;
-                let mut first_visible = crumbs.len();
-                for (k, (_, label)) in crumbs.iter().enumerate().rev() {
-                    let w = ui.fonts(|f| {
-                        f.layout_no_wrap(label.clone(), font.clone(), Color32::WHITE)
-                            .size()
-                            .x
-                    }) + 16.0
-                        + 24.0;
-                    if used + w > avail && k + 1 < crumbs.len() {
-                        break;
+                let widths: Vec<f32> = crumbs
+                    .iter()
+                    .map(|(_, label)| {
+                        ui.fonts(|f| {
+                            f.layout_no_wrap(label.clone(), font.clone(), Color32::WHITE)
+                                .size()
+                                .x
+                        }) + 16.0
+                    })
+                    .collect();
+                let chev_w = 22.0;
+                let ell_w = 30.0;
+                let avail = ui.available_width() - 12.0;
+                let n = crumbs.len();
+
+                // Görünen öğeler: ilk, (varsa) "…", kuyruk. Genişlik hesabı
+                // ayırıcı okları da katar; sığana kadar ortadan gizlenir.
+                let hidden_len = hidden_middle(&widths, avail, chev_w, ell_w);
+                let hidden_end = 1 + hidden_len;
+
+                if n > 0 {
+                    let mut shown: Vec<Option<usize>> = vec![Some(0)];
+                    if hidden_len > 0 {
+                        shown.push(None);
                     }
-                    used += w;
-                    first_visible = k;
-                }
-                if first_visible > 0 {
-                    ui.menu_button(RichText::new(" « "), |ui| {
-                        for (c, label) in crumbs[..first_visible].iter().rev() {
-                            if ui.button(label).clicked() {
-                                actions.push(Action::Navigate(c.clone()));
-                                ui.close_menu();
+                    shown.extend((hidden_end..n).map(Some));
+
+                    // Bir önceki parça: araya çizilen ok onun alt klasörlerini açar.
+                    let mut prev: Option<usize> = None;
+                    for item in shown {
+                        if let Some(pi) = prev {
+                            let r = flat_icon(
+                                ui,
+                                g::CHEVRON_RIGHT,
+                                egui::vec2(chev_w, 26.0),
+                                10.0,
+                                true,
+                            );
+                            if r.clicked() {
+                                open_menu =
+                                    Some((crumbs[pi].0.clone(), r.rect.left_bottom()));
                             }
                         }
-                    });
-                }
-                for (c, label) in crumbs.iter().skip(first_visible) {
-                    let galley =
-                        ui.fonts(|f| f.layout_no_wrap(label.clone(), font.clone(), p.text));
-                    let (rect, r) = ui.allocate_exact_size(
-                        egui::vec2(galley.size().x + 16.0, 26.0),
-                        Sense::click(),
-                    );
-                    if r.hovered() {
-                        ui.painter().rect_filled(rect, R_CTRL, p.hover);
-                    }
-                    ui.painter()
-                        .galley(rect.center() - galley.size() / 2.0, galley, p.text);
-                    if r.clicked() {
-                        actions.push(Action::Navigate(c.clone()));
-                    }
-                    if r.middle_clicked() {
-                        actions.push(Action::NewTab(c.clone()));
-                    }
-                    if !crate::tab::is_virtual(c) {
-                        drop_target(ui, &r, c, accent, actions);
-                    }
-                    let cr = chev(ui, c);
-                    if cr.clicked() {
-                        open_menu = Some((c.clone(), cr.rect.left_bottom()));
+                        match item {
+                            None => {
+                                let mut navigate: Option<PathBuf> = None;
+                                ui.menu_button(RichText::new(" … "), |ui| {
+                                    for (c, label) in crumbs.iter().take(hidden_end).skip(1) {
+                                        if ui.button(label).clicked() {
+                                            navigate = Some(c.clone());
+                                            ui.close_menu();
+                                        }
+                                    }
+                                });
+                                if let Some(c) = navigate {
+                                    actions.push(Action::Navigate(c));
+                                }
+                                prev = Some(hidden_end - 1);
+                            }
+                            Some(i) => {
+                                let (c, label) = &crumbs[i];
+                                let galley = ui.fonts(|f| {
+                                    f.layout_no_wrap(label.clone(), font.clone(), p.text)
+                                });
+                                let (rect, r) = ui.allocate_exact_size(
+                                    egui::vec2(galley.size().x + 16.0, 26.0),
+                                    Sense::click(),
+                                );
+                                if r.hovered() {
+                                    ui.painter().rect_filled(rect, R_CTRL, p.hover);
+                                }
+                                ui.painter().galley(
+                                    rect.center() - galley.size() / 2.0,
+                                    galley,
+                                    p.text,
+                                );
+                                if r.clicked() {
+                                    actions.push(Action::Navigate(c.clone()));
+                                }
+                                if r.middle_clicked() {
+                                    actions.push(Action::NewTab(c.clone()));
+                                }
+                                if !crate::tab::is_virtual(c) {
+                                    drop_target(ui, &r, c, accent, actions);
+                                }
+                                prev = Some(i);
+                            }
+                        }
                     }
                 }
                 let rest =
@@ -329,6 +418,7 @@ impl App {
                                                 true,
                                                 "",
                                                 false,
+                                                false,
                                                 16.0,
                                                 "📁",
                                             );
@@ -355,5 +445,38 @@ impl App {
                 ui.ctx().data_mut(|d| d.remove::<(PathBuf, Pos2)>(menu_id));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wsl_unc_paths_are_split_into_root_and_segments() {
+        let (root, distro, parts) =
+            wsl_parts(Path::new("\\\\wsl.localhost\\Ubuntu\\home\\jatin")).unwrap();
+        assert_eq!(distro, "Ubuntu");
+        assert_eq!(parts, vec!["home", "jatin"]);
+        assert_eq!(root.to_string_lossy(), "\\\\wsl.localhost\\Ubuntu");
+
+        let (_, distro, parts) = wsl_parts(Path::new("\\\\wsl$\\Debian\\etc")).unwrap();
+        assert_eq!(distro, "Debian");
+        assert_eq!(parts, vec!["etc"]);
+
+        assert!(wsl_parts(Path::new("C:\\Users\\jatin")).is_none());
+    }
+
+    #[test]
+    fn breadcrumb_hides_only_middle_segments() {
+        let w = [80.0, 60.0, 60.0, 60.0];
+        // Geniş alan: hiçbir şey gizlenmez.
+        assert_eq!(hidden_middle(&w, 10_000.0, 22.0, 30.0), 0);
+        // Orta sığmıyor ama ilk + "…" + son sığıyor.
+        assert_eq!(hidden_middle(&w, 310.0, 22.0, 30.0), 1);
+        // Çok dar: en fazla n-2 orta parça gizlenir; son parça asla gizlenmez.
+        assert_eq!(hidden_middle(&w, 0.0, 22.0, 30.0), 2);
+        // İki parçada gizlenecek orta yok.
+        assert_eq!(hidden_middle(&w[..2], 0.0, 22.0, 30.0), 0);
     }
 }

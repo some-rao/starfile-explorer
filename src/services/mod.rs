@@ -7,5 +7,6 @@ pub(crate) mod diag;
 pub(crate) mod fsutil;
 pub(crate) mod git;
 pub(crate) mod images;
+pub(crate) mod logging;
 pub(crate) mod menu;
 pub(crate) mod update;

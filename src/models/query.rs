@@ -381,6 +381,7 @@ mod tests {
             ext: ext.to_string(),
             plain_dir: is_dir,
             time_label: crate::utils::format_time(Some(SystemTime::now())),
+            empty_dir: false,
         }
     }
 

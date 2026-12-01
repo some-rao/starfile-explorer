@@ -6,6 +6,7 @@ use crate::app::*;
 #[derive(Clone)]
 pub(crate) struct DragPaths(pub(crate) Vec<PathBuf>);
 
+#[derive(Debug)]
 pub(crate) enum Action {
     Navigate(PathBuf),
     OpenEntry(PathBuf, bool),
@@ -82,6 +83,10 @@ pub(crate) enum Action {
     RemoveChip(usize),
     Sort(SortKey),
     SetView(usize),
+    /// Ayrıntılar sütununu aç/kapat (Ad her zaman açık).
+    SetColumn(ColumnKind, bool),
+    /// Sütun seçimi kapsamı: 0 = tüm klasörler, 1 = klasör başına.
+    SetColumnsScope(u8),
     DropPaths {
         paths: Vec<PathBuf>,
         target: PathBuf,
@@ -144,7 +149,7 @@ pub(crate) enum UndoOp {
 }
 
 /// Sağ tık menüsünün hedefi: seçili öğeler ya da klasörün boş alanı.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) enum MenuTarget {
     Items {
         paths: Vec<PathBuf>,

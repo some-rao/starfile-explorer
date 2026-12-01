@@ -11,12 +11,19 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Satır içinde gösterilecek durum rozeti. Öncelik: `Modified > Untracked > Ignored`.
+/// Satır içinde gösterilecek durum rozeti. Yalnızca Git'in izlediği
+/// dosyalardaki değişiklikler gösterilir; izlenmeyen (`?`) ve yok sayılan
+/// (`!`) dosyalar rozet üretmez.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GitBadge {
+    /// Çalışma ağacında değişmiş / silinmiş izlenen dosya
     Modified,
-    Untracked,
-    Ignored,
+    /// İndekse eklenmiş yeni dosya
+    Added,
+    /// Yeniden adlandırılmış / kopyalanmış izlenen dosya
+    Renamed,
+    /// Birleştirme çakışması
+    Conflict,
 }
 
 #[derive(Clone, Default)]
@@ -31,7 +38,7 @@ pub struct GitInfo {
 }
 
 impl GitInfo {
-    /// Tek bir dosyanın rozeti. `M`/`A`/`R`/`D`/`U` changed, `?` untracked, `!` ignored.
+    /// Tek bir dosyanın rozeti. Yalnızca izlenen dosyalar rozet alır.
     pub fn file_badge(&self, p: &Path) -> Option<GitBadge> {
         badge_for(self.files.get(p).copied()?)
     }
@@ -66,18 +73,23 @@ impl GitInfo {
 
 fn badge_for(c: char) -> Option<GitBadge> {
     match c {
-        '?' => Some(GitBadge::Untracked),
-        '!' => Some(GitBadge::Ignored),
-        'M' | 'A' | 'R' | 'C' | 'D' | 'U' => Some(GitBadge::Modified),
+        'M' => Some(GitBadge::Modified),
+        'A' => Some(GitBadge::Added),
+        'R' | 'C' => Some(GitBadge::Renamed),
+        'D' => Some(GitBadge::Modified),
+        'U' => Some(GitBadge::Conflict),
+        // `?` (izlenmeyen) ve `!` (yok sayılan) bilinçli olarak rozetsiz:
+        // depodaki her yeni dosya bir rozet gibi görünmesin.
         _ => None,
     }
 }
 
 fn badge_rank(b: GitBadge) -> u8 {
     match b {
+        GitBadge::Conflict => 4,
         GitBadge::Modified => 3,
-        GitBadge::Untracked => 2,
-        GitBadge::Ignored => 1,
+        GitBadge::Renamed => 2,
+        GitBadge::Added => 1,
     }
 }
 
@@ -173,8 +185,15 @@ fn run_status(root: &Path) -> Option<Status> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let out = cmd.output().ok()?;
+    let out = match cmd.output() {
+        Ok(out) => out,
+        Err(error) => {
+            crate::log_debug!("git: cannot run git status in {root:?}: {error}");
+            return None;
+        }
+    };
     if !out.status.success() {
+        crate::log_warn!("git: git status failed in {root:?}: {}", out.status);
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
@@ -294,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn folder_badges_bubble_up_with_priority() {
+    fn folder_badges_only_track_tracked_changes() {
         let root = PathBuf::from("C:\\repo");
         let info = GitInfo {
             root: root.clone(),
@@ -302,6 +321,9 @@ mod tests {
                 (root.join("a/b/modified.rs"), 'M'),
                 (root.join("a/c/untracked.md"), '?'),
                 (root.join("d/ignored.log"), '!'),
+                (root.join("e/added.rs"), 'A'),
+                (root.join("f/renamed.rs"), 'R'),
+                (root.join("g/conflict.rs"), 'U'),
             ]
             .into_iter()
             .collect(),
@@ -310,9 +332,15 @@ mod tests {
         let badges = info.folder_badges();
         assert_eq!(badges.get(&root.join("a")), Some(&GitBadge::Modified));
         assert_eq!(badges.get(&root.join("a/b")), Some(&GitBadge::Modified));
-        assert_eq!(badges.get(&root.join("a/c")), Some(&GitBadge::Untracked));
-        assert_eq!(badges.get(&root.join("d")), Some(&GitBadge::Ignored));
-        assert_eq!(badges.get(&root), Some(&GitBadge::Modified));
-        assert_eq!(info.file_badge(&root.join("d/ignored.log")), Some(GitBadge::Ignored));
+        assert_eq!(badges.get(&root.join("e")), Some(&GitBadge::Added));
+        assert_eq!(badges.get(&root.join("f")), Some(&GitBadge::Renamed));
+        assert_eq!(badges.get(&root.join("g")), Some(&GitBadge::Conflict));
+        // İzlenmeyen ve yok sayılan dosyalar ne kendileri ne de klasörleri için rozet üretir.
+        assert_eq!(badges.get(&root.join("a/c")), None);
+        assert_eq!(badges.get(&root.join("d")), None);
+        assert_eq!(info.file_badge(&root.join("a/c/untracked.md")), None);
+        assert_eq!(info.file_badge(&root.join("d/ignored.log")), None);
+        // Kök, en yüksek öncelikli değişikliği taşır.
+        assert_eq!(badges.get(&root), Some(&GitBadge::Conflict));
     }
 }
